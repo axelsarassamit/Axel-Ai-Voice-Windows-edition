@@ -1,0 +1,8 @@
+{
+  "name": "Axel AI Writer",
+  "description": "Personal writing assistant and Voice Studio trainer that rewrites, replies to text or screenshots with live Gemini streaming, and exports portable Voice Packs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
