@@ -11,7 +11,7 @@ export interface SelectOption {
   subtitle?: string;
 }
 
-export const APP_VERSION = "2.2.0";
+export const APP_VERSION = "2.2.1";
 export const AUTO_MODEL = "auto";
 
 export function isValidModelId(id: unknown): id is string {

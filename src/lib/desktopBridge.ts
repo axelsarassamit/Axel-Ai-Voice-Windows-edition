@@ -12,6 +12,7 @@ export interface DesktopVaultStatus {
   googleClientIdConfigured: boolean;
   googleDesktopClientIdPreview?: string | null;
   hasGoogleDesktopSecret?: boolean;
+  oauthSource?: "custom" | "bundled" | "none";
 }
 
 export interface DesktopUpdateCheckResult {

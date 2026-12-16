@@ -27,6 +27,7 @@ interface EncryptedVaultFile {
   lastWorkingModel?: string | null;
   googleTokensEnc?: string;
   googleDesktopOAuthEnc?: string;
+  lastBundledOAuthClientId?: string | null;
 }
 
 const DEFAULT_HOTKEY = "CommandOrControl+Shift+Space";
@@ -65,6 +66,10 @@ function readVaultRaw(): EncryptedVaultFile {
       lastWorkingModel: typeof parsed.lastWorkingModel === "string" ? parsed.lastWorkingModel : null,
       googleTokensEnc: parsed.googleTokensEnc,
       googleDesktopOAuthEnc: parsed.googleDesktopOAuthEnc,
+      lastBundledOAuthClientId:
+        typeof parsed.lastBundledOAuthClientId === "string"
+          ? parsed.lastBundledOAuthClientId
+          : null,
     };
   } catch {
     return {
@@ -73,6 +78,7 @@ function readVaultRaw(): EncryptedVaultFile {
       discoveredModels: [],
       unavailableModels: {},
       lastWorkingModel: null,
+      lastBundledOAuthClientId: null,
     };
   }
 }
@@ -215,13 +221,18 @@ export function getGoogleDesktopOAuthConfig(): StoredGoogleDesktopOAuthConfig | 
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<StoredGoogleDesktopOAuthConfig>;
-    if (typeof parsed.clientId === "string" && parsed.clientId.trim()) {
+    const cleanId =
+      typeof parsed.clientId === "string"
+        ? parsed.clientId.replace(/[\s"']+/g, "")
+        : "";
+    if (cleanId) {
+      const cleanSecret =
+        typeof parsed.clientSecret === "string"
+          ? parsed.clientSecret.replace(/[\s"']+/g, "")
+          : "";
       return {
-        clientId: parsed.clientId.trim(),
-        clientSecret:
-          typeof parsed.clientSecret === "string" && parsed.clientSecret.trim()
-            ? parsed.clientSecret.trim()
-            : undefined,
+        clientId: cleanId,
+        clientSecret: cleanSecret || undefined,
       };
     }
     return null;
@@ -234,13 +245,13 @@ export function saveGoogleDesktopOAuthConfig(
   clientId: string,
   clientSecret?: string
 ): void {
-  const cleanId = clientId.trim();
+  const cleanId = clientId.replace(/[\s"']+/g, "");
   if (!cleanId.includes(".apps.googleusercontent.com")) {
     throw new Error(
       "Enter a valid Google Desktop OAuth Client ID (ending in .apps.googleusercontent.com)."
     );
   }
-  const cleanSecret = (clientSecret || "").trim() || undefined;
+  const cleanSecret = (clientSecret || "").replace(/[\s"']+/g, "") || undefined;
   const vault = readVaultRaw();
   vault.googleDesktopOAuthEnc = encryptSecret(
     JSON.stringify({
@@ -280,15 +291,54 @@ export function clearGoogleTokens(): void {
   writeVaultRaw(vault);
 }
 
+export function syncBundledDesktopOAuthConfig(envDesktopClientId?: string): void {
+  const cleanEnvId = (envDesktopClientId || "").replace(/[\s"']+/g, "");
+  if (!cleanEnvId) return;
+  const vault = readVaultRaw();
+  if (vault.lastBundledOAuthClientId !== cleanEnvId) {
+    vault.lastBundledOAuthClientId = cleanEnvId;
+    delete vault.googleDesktopOAuthEnc;
+    const rawTokens = decryptSecret(vault.googleTokensEnc);
+    if (rawTokens) {
+      try {
+        const tokens = JSON.parse(rawTokens) as Partial<StoredGoogleTokens>;
+        if (
+          tokens.clientId &&
+          tokens.clientId !== cleanEnvId &&
+          tokens.clientId !== "web-studio-bridge"
+        ) {
+          delete vault.googleTokensEnc;
+        }
+      } catch {
+        delete vault.googleTokensEnc;
+      }
+    }
+    writeVaultRaw(vault);
+  }
+}
+
 export function getVaultPublicStatus(
   envDesktopClientId?: string,
   envDesktopClientSecret?: string
 ) {
+  syncBundledDesktopOAuthConfig(envDesktopClientId);
+  const cleanEnvId = (envDesktopClientId || "").replace(/[\s"']+/g, "");
+  const cleanEnvSecret = (envDesktopClientSecret || "").replace(/[\s"']+/g, "");
   const vault = readVaultRaw();
   const key = decryptSecret(vault.geminiKeyEnc);
   const google = getGoogleTokens();
   const oauthCfg = getGoogleDesktopOAuthConfig();
-  const activeClientId = oauthCfg?.clientId || envDesktopClientId || null;
+  const activeClientId = oauthCfg?.clientId || cleanEnvId || null;
+  const oauthSource: "custom" | "bundled" | "none" = oauthCfg?.clientId
+    ? "custom"
+    : cleanEnvId
+      ? "bundled"
+      : "none";
+  const hasGoogleDesktopSecret = oauthCfg?.clientId
+    ? Boolean(
+        oauthCfg.clientSecret || (oauthCfg.clientId === cleanEnvId && cleanEnvSecret)
+      )
+    : Boolean(cleanEnvSecret);
 
   return {
     encryptionAvailable: safeStorage.isEncryptionAvailable(),
@@ -301,8 +351,7 @@ export function getVaultPublicStatus(
     googleUserEmail: google?.email || null,
     googleClientIdConfigured: Boolean(activeClientId),
     googleDesktopClientIdPreview: maskApiKey(activeClientId),
-    hasGoogleDesktopSecret: Boolean(
-      oauthCfg?.clientSecret || envDesktopClientSecret
-    ),
+    hasGoogleDesktopSecret,
+    oauthSource,
   };
 }

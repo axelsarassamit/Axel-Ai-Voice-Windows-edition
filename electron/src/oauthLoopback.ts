@@ -101,8 +101,9 @@ export async function signInGoogleLoopback(options: {
   clientSecret?: string;
   includeGmail?: boolean;
 }): Promise<StoredGoogleTokens> {
-  const clientId = options.clientId.trim();
-  const clientSecret = (options.clientSecret || "").trim() || undefined;
+  const clientId = options.clientId.replace(/[\s"']+/g, "");
+  const clientSecret =
+    (options.clientSecret || "").replace(/[\s"']+/g, "") || undefined;
   if (!clientId) {
     throw new Error(
       "No Google Desktop OAuth Client ID is configured yet. Create a 'Desktop app' OAuth Client ID in Google Cloud Console or use Quick Connect via Web Studio."
@@ -445,8 +446,12 @@ export async function getValidGoogleAccessToken(): Promise<{
   }
 
   const savedCfg = getGoogleDesktopOAuthConfig();
-  const envSecret = (process.env.GOOGLE_DESKTOP_CLIENT_SECRET || "").trim() || undefined;
-  const effectiveSecret = stored.clientSecret || savedCfg?.clientSecret || envSecret;
+  const envClientId = (process.env.GOOGLE_DESKTOP_CLIENT_ID || "").replace(/[\s"']+/g, "");
+  const envSecret = (process.env.GOOGLE_DESKTOP_CLIENT_SECRET || "").replace(/[\s"']+/g, "") || undefined;
+  const effectiveSecret =
+    stored.clientSecret ||
+    (savedCfg?.clientId === stored.clientId ? savedCfg.clientSecret : undefined) ||
+    (envClientId && envClientId === stored.clientId ? envSecret : undefined);
 
   try {
     const params = new URLSearchParams({
