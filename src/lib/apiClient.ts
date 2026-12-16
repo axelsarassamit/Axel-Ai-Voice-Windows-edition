@@ -1,3 +1,4 @@
+import { getDesktopBridge } from "./desktopBridge";
 import type { VoicePack, VoiceTraits } from "./voicePack";
 
 export interface LoadedImage {
@@ -32,6 +33,75 @@ export interface StreamWriterResult {
 export async function streamWriter(
   params: StreamWriterParams
 ): Promise<StreamWriterResult> {
+  // Desktop mode: execute Gemini directly from Electron main process using DPAPI-encrypted personal key
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise<StreamWriterResult>((resolve, reject) => {
+      let settled = false;
+      let latestText = "";
+
+      const cleanup = () => {
+        unsubscribe();
+        params.signal?.removeEventListener("abort", onAbort);
+      };
+
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        void desktop.cancelWriterStream(requestId);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+
+      if (params.signal?.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      params.signal?.addEventListener("abort", onAbort, { once: true });
+
+      const unsubscribe = desktop.onWriterStreamEvent((evt) => {
+        if (evt.requestId !== requestId || settled) return;
+        if (evt.type === "chunk" && typeof evt.text === "string") {
+          latestText = evt.text;
+          params.onPartialText(evt.text);
+        } else if (evt.type === "done") {
+          settled = true;
+          cleanup();
+          const finalText = (evt.text || latestText).trim();
+          if (finalText) params.onPartialText(finalText);
+          resolve({ text: finalText, model: evt.model || params.model });
+        } else if (evt.type === "error") {
+          settled = true;
+          cleanup();
+          reject(new Error(evt.error || "Gemini request failed."));
+        }
+      });
+
+      desktop
+        .startWriterStream({
+          requestId,
+          text: params.text,
+          action: params.action,
+          voice: params.voice,
+          profile: params.profile,
+          customInstruction: params.customInstruction,
+          axelStyle: params.axelStyle,
+          customVoicePack: params.customVoicePack || null,
+          model: params.model,
+          imageBase64: params.imageBase64,
+          imageMimeType: params.imageMimeType,
+        })
+        .catch((err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err instanceof Error ? err : new Error(String(err)));
+        });
+    });
+  }
+
+  // Web preview mode: stream through server-side Express proxy
   const response = await fetch("/api/writer/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -111,6 +181,7 @@ export interface TrainVoiceParams {
   traits: VoiceTraits;
   bannedTerms: string[];
   samples: string[];
+  channelSummary?: string;
   existingPack?: VoicePack | null;
   refinementFeedback?: string;
   model: string;
@@ -120,6 +191,21 @@ export interface TrainVoiceParams {
 export async function trainVoiceApi(
   params: TrainVoiceParams
 ): Promise<{ pack: VoicePack; model: string }> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    return desktop.trainVoiceDirect({
+      voiceName: params.voiceName,
+      roleTag: params.roleTag,
+      traits: params.traits,
+      bannedTerms: params.bannedTerms,
+      samples: params.samples,
+      channelSummary: params.channelSummary,
+      existingPack: params.existingPack || null,
+      refinementFeedback: params.refinementFeedback || "",
+      model: params.model,
+    });
+  }
+
   const response = await fetch("/api/voice/train", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -129,6 +215,7 @@ export async function trainVoiceApi(
       traits: params.traits,
       bannedTerms: params.bannedTerms,
       samples: params.samples,
+      channelSummary: params.channelSummary || "",
       existingPack: params.existingPack || null,
       refinementFeedback: params.refinementFeedback || "",
       model: params.model,
@@ -147,10 +234,42 @@ export async function trainVoiceApi(
   return { pack: data.pack, model: data.model || params.model };
 }
 
+export async function extractScreenshotVoiceSamples(params: {
+  imageBase64: string;
+  imageMimeType: string;
+  senderHint?: string;
+  model: string;
+}): Promise<{ samples: string[]; model: string }> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    return desktop.extractImageSamplesDirect(params);
+  }
+
+  const response = await fetch("/api/voice/extract-image", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    samples?: string[];
+    model?: string;
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(data.error || `Screenshot extraction failed (${response.status})`);
+  }
+  return { samples: data.samples || [], model: data.model || params.model };
+}
+
 export async function fetchLicensingDocs(): Promise<{
   eula: string;
   notices: string;
 }> {
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    return desktop.getLicensingDocs();
+  }
   const response = await fetch("/api/licensing");
   if (!response.ok) {
     return { eula: "See EULA.md in the repository.", notices: "" };

@@ -1,15 +1,49 @@
 import React, { useRef } from "react";
-import { ImagePlus, PenLine, Settings, Sparkles, FileText } from "lucide-react";
+import {
+  Cloud,
+  CloudUpload,
+  FileText,
+  ImagePlus,
+  PenLine,
+  RefreshCw,
+  Settings,
+  Sparkles,
+} from "lucide-react";
 import { AxelLogo } from "./UiPrimitives";
+import { PWAInstallButton } from "./PWAInstallButton";
 import {
   resolveVoiceLabel,
   type AppSettings,
 } from "../lib/storage";
+import {
+  DRIVE_FOLDER_NAME,
+  DRIVE_SETTINGS_FILENAME,
+  type DriveSyncState,
+} from "../lib/driveSync";
 import type { VoicePack } from "../lib/voicePack";
+
+function formatSyncTime(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export function HomeView({
   settings,
   customVoices,
+  userEmail,
+  driveState,
+  driveLoading,
+  driveError,
+  hasUnsyncedChanges,
+  onPullDrive,
+  onRequestSaveDrive,
   onOpenWriter,
   onOpenScreenshotFile,
   onOpenVoiceStudio,
@@ -18,6 +52,13 @@ export function HomeView({
 }: {
   settings: AppSettings;
   customVoices: VoicePack[];
+  userEmail: string;
+  driveState: DriveSyncState | null;
+  driveLoading: boolean;
+  driveError: string | null;
+  hasUnsyncedChanges: boolean;
+  onPullDrive: () => void;
+  onRequestSaveDrive: () => void;
   onOpenWriter: () => void;
   onOpenScreenshotFile: (file: File) => void;
   onOpenVoiceStudio: () => void;
@@ -48,7 +89,7 @@ export function HomeView({
       {/* Hero Banner with original Nano Banana artwork */}
       <section className="relative overflow-hidden rounded-[22px] bg-[#0F1726] border border-[#22334D]">
         <img
-          src="/assets/bg_hero_banner.webp"
+          src="assets/bg_hero_banner.webp"
           alt="Axel AI Writer studio artwork"
           className="absolute inset-0 w-full h-full object-cover"
         />
@@ -78,15 +119,114 @@ export function HomeView({
             Axel AI Writer
           </h1>
           <p className="text-sm text-[#A5B8D0] mt-1.5 max-w-md">
-            Write with intention. Sound like yourself.
+            Write with intention. Sound like yourself — synced via Google Drive across Windows and Android.
           </p>
 
           <div className="flex flex-wrap items-center gap-2 mt-4">
             <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#9B8CFF]/15 text-[#9B8CFF] border border-[#9B8CFF]/40">
               Voice: {activeVoiceLabel}
             </span>
+            <PWAInstallButton compact />
           </div>
         </div>
+      </section>
+
+      {/* Google Drive Shared Storage Card */}
+      <section className="rounded-[18px] bg-[#0F1726] border border-[#22334D] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.11em] uppercase text-[#3DDC97]">
+            <Cloud className="w-3.5 h-3.5" />
+            GOOGLE DRIVE SHARED STORAGE
+          </span>
+          <span className="text-xs text-[#6E84A3] truncate">{userEmail}</span>
+        </div>
+
+        {driveLoading ? (
+          <div className="space-y-2 py-1 animate-pulse">
+            <div className="h-4 w-2/3 rounded bg-[#152136]" />
+            <div className="h-3 w-1/2 rounded bg-[#152136]" />
+          </div>
+        ) : driveError ? (
+          <div className="rounded-[12px] bg-[#FF6B7A]/15 border border-[#FF6B7A]/45 p-3 text-xs text-[#FF6B7A] flex items-center justify-between gap-3">
+            <span>{driveError}</span>
+            <button
+              type="button"
+              onClick={onPullDrive}
+              className="px-3 py-1.5 rounded-[10px] font-bold bg-[#152136] text-[#F5F8FC] border border-[#22334D] shrink-0 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        ) : driveState?.exists ? (
+          <div className="space-y-2.5">
+            <div className="text-sm text-[#F5F8FC] font-medium">
+              Synced file:{" "}
+              <span className="font-mono text-xs text-[#5CDCE2]">
+                {DRIVE_FOLDER_NAME}/{DRIVE_SETTINGS_FILENAME}
+              </span>
+            </div>
+            <div className="text-xs text-[#A5B8D0]">
+              {driveState.modifiedTime
+                ? `Last updated in Drive: ${formatSyncTime(driveState.modifiedTime)}`
+                : "Connected to Google Drive"}
+              {hasUnsyncedChanges ? " · Unsaved local changes" : ""}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={onPullDrive}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[12px] text-xs font-bold bg-[#152136] text-[#F5F8FC] border border-[#22334D] hover:border-[#5CDCE2]/60 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-[#5CDCE2]" />
+                Reload from Drive
+              </button>
+              <button
+                type="button"
+                onClick={onRequestSaveDrive}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[12px] text-xs font-bold cursor-pointer ${
+                  hasUnsyncedChanges
+                    ? "bg-[#3DDC97] text-[#08131A]"
+                    : "bg-[#3DDC97]/15 text-[#3DDC97] border border-[#3DDC97]/50 hover:bg-[#3DDC97]/25"
+                }`}
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                {hasUnsyncedChanges ? "Save changes to Drive" : "Save to Drive"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="text-sm font-bold text-[#F5F8FC]">
+              No shared settings file found in Google Drive yet
+            </div>
+            <p className="text-xs text-[#A5B8D0] leading-relaxed">
+              Create{" "}
+              <span className="font-mono text-[#5CDCE2]">
+                {DRIVE_FOLDER_NAME}/{DRIVE_SETTINGS_FILENAME}
+              </span>{" "}
+              in your Google Drive so both your Windows desktop app and Android
+              app can load and save the same settings and voices.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onRequestSaveDrive}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[12px] text-xs font-bold bg-[#3DDC97] text-[#08131A] hover:brightness-105 cursor-pointer"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                Create settings file on Google Drive
+              </button>
+              <button
+                type="button"
+                onClick={onPullDrive}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[12px] text-xs font-bold bg-[#152136] text-[#A5B8D0] border border-[#22334D] hover:text-[#F5F8FC] cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Check Drive again
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Writing Workspace */}
@@ -99,7 +239,7 @@ export function HomeView({
           <button
             type="button"
             onClick={onOpenWriter}
-            className="text-left p-4 rounded-[18px] bg-[#0F1726] border border-[#22334D] hover:border-[#5CDCE2]/65 hover:bg-[#152136]/80 transition-colors cursor-pointer group"
+            className="text-left p-4 rounded-[18px] bg-[#0F1726] border border-[#22334D] hover:border-[#5CDCE2]/65 hover:bg-[#152136]/80 transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-2 text-[17px] font-bold text-[#F5F8FC]">
@@ -118,7 +258,7 @@ export function HomeView({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="text-left p-4 rounded-[18px] bg-[#0F1726] border border-[#22334D] hover:border-[#3DDC97]/65 hover:bg-[#152136]/80 transition-colors cursor-pointer group"
+            className="text-left p-4 rounded-[18px] bg-[#0F1726] border border-[#22334D] hover:border-[#3DDC97]/65 hover:bg-[#152136]/80 transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-2 text-[17px] font-bold text-[#F5F8FC]">
@@ -149,7 +289,7 @@ export function HomeView({
         <div className="flex items-center gap-4">
           <div className="w-16 h-16 rounded-[14px] overflow-hidden border border-[#9B8CFF]/45 bg-[#070B12] shrink-0">
             <img
-              src="/assets/img_voice_studio.webp"
+              src="assets/img_voice_studio.webp"
               alt="Voice Studio emblem"
               className="w-full h-full object-cover"
             />
@@ -182,7 +322,7 @@ export function HomeView({
           className="flex items-center justify-center gap-2 py-3 px-4 rounded-[14px] text-[13px] font-bold bg-[#152136] text-[#F5F8FC] border border-[#22334D] hover:border-[#5CDCE2]/60 transition-colors cursor-pointer"
         >
           <Settings className="w-4 h-4 text-[#5CDCE2]" />
-          Settings &amp; models
+          Settings &amp; Drive sync
         </button>
         <button
           type="button"

@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  BookOpen,
   Copy,
   Download,
   FileUp,
+  FolderInput,
   Play,
   Plus,
   Save,
@@ -39,7 +41,11 @@ import {
   streamWriter,
   trainVoiceApi,
 } from "../lib/apiClient";
+import type { DriveSkillSyncState } from "../lib/driveSync";
 import { ConfirmModal } from "./UiPrimitives";
+import { VoiceTrainingPlaybook } from "./VoiceTrainingPlaybook";
+import { CorpusImporterBench } from "./CorpusImporterBench";
+import { GeminiSkillSyncCard } from "./GeminiSkillSyncCard";
 
 const NEW_VOICE_ID = "__new__";
 
@@ -95,16 +101,35 @@ function nextLevel(current: number): number {
 export function VoiceStudioView({
   settings,
   customVoices,
+  accessToken,
+  driveSkillState,
+  driveLoading = false,
+  hasUnsyncedChanges,
+  onAuthExpired,
   onSettingsChange,
   onCustomVoicesChange,
+  onRequestSaveDrive,
+  onPullDriveSkill,
+  onImportSkillMarkdown,
   onNotify,
 }: {
   settings: AppSettings;
   customVoices: VoicePack[];
+  accessToken: string | null;
+  driveSkillState?: DriveSkillSyncState | null;
+  driveLoading?: boolean;
+  hasUnsyncedChanges?: boolean;
+  onAuthExpired: (msg?: string) => void;
   onSettingsChange: (next: AppSettings) => void;
   onCustomVoicesChange: (voices: VoicePack[]) => void;
+  onRequestSaveDrive?: () => void;
+  onPullDriveSkill?: () => void;
+  onImportSkillMarkdown?: (rawMarkdown: string, sourceLabel: string) => void;
   onNotify: (msg: string) => void;
 }) {
+  const [studioMode, setStudioMode] = useState<"studio" | "import" | "guide">(
+    "studio"
+  );
   const [activeVoiceId, setActiveVoiceId] = useState<string>(AXEL_VOICE_ID);
   const [lastLoadedPack, setLastLoadedPack] = useState<VoicePack | null>(null);
 
@@ -190,6 +215,13 @@ export function VoiceStudioView({
     };
   }, []);
 
+  // Keep master Axel rules fresh when synced externally from match-my-writing-style/SKILL.md or Google Drive
+  useEffect(() => {
+    if (activeVoiceId === AXEL_VOICE_ID && settings.axelStyle) {
+      setRulesMarkdown(settings.axelStyle);
+    }
+  }, [activeVoiceId, settings.axelStyle]);
+
   const buildPackFromInputs = (): VoicePack => {
     const resolvedName = name.trim() || "Custom Voice";
     const id =
@@ -231,15 +263,20 @@ export function VoiceStudioView({
     return nextVoices;
   };
 
-  const handleRunTraining = async (feedback: string) => {
-    const samples = parseSamplesList(samplesText);
+  const handleRunTraining = async (
+    feedback: string,
+    override?: { samples: string[]; channelSummary?: string }
+  ) => {
+    const samples = override?.samples?.length
+      ? override.samples
+      : parseSamplesList(samplesText);
     const existingPack = feedback.trim()
       ? buildPackFromInputs()
       : lastLoadedPack;
 
     if (samples.length === 0 && !existingPack?.rulesMarkdown?.trim()) {
       setTrainStatus({
-        text: "Paste at least one writing sample above first.",
+        text: "Import from the Corpus Importer or paste at least one writing sample first.",
         tone: "amber",
       });
       return;
@@ -253,7 +290,9 @@ export function VoiceStudioView({
     setTrainStatus({
       text: feedback.trim()
         ? "Refining voice rules…"
-        : "Analyzing your writing DNA…",
+        : override?.channelSummary
+          ? `Analyzing ${samples.length} curated excerpts (${override.channelSummary})…`
+          : "Analyzing your writing DNA…",
       tone: "cyan",
     });
 
@@ -267,6 +306,7 @@ export function VoiceStudioView({
         traits: clampTraits(traits),
         bannedTerms: parseBannedList(bannedText),
         samples,
+        channelSummary: override?.channelSummary,
         existingPack,
         refinementFeedback: feedback.trim(),
         model: settings.textModel,
@@ -292,15 +332,16 @@ export function VoiceStudioView({
       setDnaDonts(finalPack.donts);
       setRefineFeedback("");
 
-      // Ensure state stays synchronized with saved list
       if (finalPack.id !== AXEL_VOICE_ID) {
         onCustomVoicesChange(nextVoices);
       }
 
+      setStudioMode("studio");
       setTrainStatus({
         text: `Voice trained & saved (${model.replace(/^gemini-/, "")})`,
         tone: "emerald",
       });
+      onNotify(`Trained "${finalPack.name}" — remember to sync to Google Drive`);
     } catch (err) {
       if (controller.signal.aborted) {
         setTrainStatus({ text: "Training cancelled.", tone: "amber" });
@@ -490,7 +531,7 @@ export function VoiceStudioView({
         <div className="flex items-center gap-4">
           <div className="w-14 h-14 rounded-[14px] overflow-hidden border border-[#9B8CFF]/50 bg-[#070B12] shrink-0">
             <img
-              src="/assets/img_voice_studio.webp"
+              src="assets/img_voice_studio.webp"
               alt="Voice Studio emblem"
               className="w-full h-full object-cover"
             />
@@ -508,13 +549,90 @@ export function VoiceStudioView({
               Voice Studio
             </h1>
             <p className="text-xs sm:text-[13px] text-[#A5B8D0] mt-0.5">
-              Train a personal voice from writing samples and export it for your AI plugin.
+              Import writing from WhatsApp, Messenger, Gmail, emails, or documents—distill your Voice DNA and sync across Windows &amp; Android.
             </p>
           </div>
         </div>
       </section>
 
+      {/* Studio Mode Tabs */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="inline-flex items-center gap-1 p-1 rounded-[13px] bg-[#0F1726] border border-[#22334D]">
+          <button
+            type="button"
+            onClick={() => setStudioMode("studio")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              studioMode === "studio"
+                ? "bg-[#9B8CFF] text-[#08131A]"
+                : "text-[#A5B8D0] hover:text-[#F5F8FC]"
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Voice Trainer &amp; Sandbox
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudioMode("import")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              studioMode === "import"
+                ? "bg-[#9B8CFF] text-[#08131A]"
+                : "text-[#A5B8D0] hover:text-[#F5F8FC]"
+            }`}
+          >
+            <FolderInput className="w-3.5 h-3.5" />
+            Import Corpus (Chats, Email, Docs)
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudioMode("guide")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              studioMode === "guide"
+                ? "bg-[#9B8CFF] text-[#08131A]"
+                : "text-[#A5B8D0] hover:text-[#F5F8FC]"
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            Training Playbook
+          </button>
+        </div>
+
+        <span className="text-xs text-[#6E84A3]">
+          Active profile: <strong className="text-[#F5F8FC]">{activeVoiceId === NEW_VOICE_ID ? name || "New Voice" : name || "Axel"}</strong>
+        </span>
+      </div>
+
+      {/* Mode 2: Universal Corpus Importer */}
+      {studioMode === "import" ? (
+        <CorpusImporterBench
+          accessToken={accessToken}
+          screenshotModel={settings.screenshotModel}
+          isTraining={isTraining}
+          onAuthExpired={onAuthExpired}
+          onTrainFromCorpus={({ samples, channelSummary }) =>
+            void handleRunTraining("", { samples, channelSummary })
+          }
+          onAppendToManualSamples={(picked) => {
+            setSamplesText((prev) =>
+              prev.trim()
+                ? `${prev.trim()}\n\n---\n\n${picked.join("\n\n---\n\n")}`
+                : picked.join("\n\n---\n\n")
+            );
+            setStudioMode("studio");
+            onNotify(`Copied ${picked.length} curated sample(s) into Voice Trainer`);
+          }}
+          onNotify={onNotify}
+        />
+      ) : null}
+
+      {/* Mode 3: Extensive Interactive Voice Training Playbook */}
+      {studioMode === "guide" ? (
+        <VoiceTrainingPlaybook
+          onJumpToImporter={() => setStudioMode("import")}
+        />
+      ) : null}
+
       {/* Voice Switcher Strip */}
+      <div className={studioMode === "studio" ? "space-y-4" : "hidden"}>
       <div>
         <div className="text-[11px] font-bold tracking-[0.11em] uppercase text-[#5CDCE2] px-0.5 mb-2">
           VOICE PROFILES
@@ -762,14 +880,30 @@ export function VoiceStudioView({
           className="w-full rounded-[14px] bg-[#0B1220] border border-[#22334D] focus:border-[#5CDCE2] focus:outline-none px-3.5 py-3 text-[13.5px] text-[#F5F8FC] placeholder:text-[#6E84A3] font-mono resize-y leading-relaxed"
         />
 
-        <button
-          type="button"
-          onClick={handleSaveManualEdits}
-          className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-[14px] text-[13px] font-bold bg-[#5CDCE2]/15 text-[#5CDCE2] border border-[#5CDCE2] hover:bg-[#5CDCE2]/25 transition-colors cursor-pointer"
-        >
-          <Save className="w-4 h-4" />
-          Save voice changes
-        </button>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={handleSaveManualEdits}
+            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-[14px] text-[13px] font-bold bg-[#5CDCE2]/15 text-[#5CDCE2] border border-[#5CDCE2] hover:bg-[#5CDCE2]/25 transition-colors cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            Save voice changes
+          </button>
+          {onRequestSaveDrive ? (
+            <button
+              type="button"
+              onClick={onRequestSaveDrive}
+              className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-[14px] text-[13px] font-bold transition-colors cursor-pointer ${
+                hasUnsyncedChanges
+                  ? "bg-[#3DDC97] text-[#08131A]"
+                  : "bg-[#3DDC97]/15 text-[#3DDC97] border border-[#3DDC97]/60 hover:bg-[#3DDC97]/25"
+              }`}
+            >
+              <Upload className="w-4 h-4" />
+              Sync voices to Google Drive
+            </button>
+          ) : null}
+        </div>
 
         <div className="flex gap-2">
           <input
@@ -959,6 +1093,23 @@ export function VoiceStudioView({
           </button>
         </div>
       </section>
+
+      {/* Section 5: Total Sync with Gemini Skill (match-my-writing-style) */}
+      {onRequestSaveDrive && onPullDriveSkill && onImportSkillMarkdown ? (
+        <GeminiSkillSyncCard
+          settings={settings}
+          customVoices={customVoices}
+          driveSkillState={driveSkillState ?? null}
+          driveLoading={driveLoading}
+          hasUnsyncedChanges={Boolean(hasUnsyncedChanges)}
+          compact
+          onRequestSaveAll={onRequestSaveDrive}
+          onPullDriveSkill={onPullDriveSkill}
+          onImportSkillMarkdown={onImportSkillMarkdown}
+          onNotify={onNotify}
+        />
+      ) : null}
+      </div>
 
       {/* Delete Voice Confirmation */}
       <ConfirmModal

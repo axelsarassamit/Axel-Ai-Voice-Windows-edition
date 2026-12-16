@@ -324,7 +324,7 @@ async function startServer() {
     }
   });
 
-  // Voice Studio trainer & refiner endpoint
+  // Voice Studio trainer & refiner endpoint (supports multi-channel corpus distillation)
   app.post("/api/voice/train", async (req: Request, res: Response) => {
     try {
       const body = req.body as {
@@ -333,6 +333,7 @@ async function startServer() {
         traits?: Partial<VoiceTraits>;
         bannedTerms?: string[];
         samples?: string[];
+        channelSummary?: string;
         existingPack?: VoicePack | null;
         refinementFeedback?: string;
         model?: string;
@@ -343,11 +344,12 @@ async function startServer() {
         .filter(Boolean);
       const existingPack = body.existingPack || null;
       const refinementFeedback = (body.refinementFeedback || "").trim();
+      const channelSummary = (body.channelSummary || "").trim();
 
       if (cleanSamples.length === 0 && !existingPack?.rulesMarkdown?.trim()) {
         res
           .status(400)
-          .json({ error: "Paste at least one writing sample to train a voice." });
+          .json({ error: "Import or paste at least one writing sample to train a voice." });
         return;
       }
 
@@ -362,14 +364,15 @@ async function startServer() {
 
       const systemPrompt = [
         'You are a linguistic style analyst creating a portable writing-voice profile ("axel.voice-pack.v1").',
-        "Analyze the user's writing samples carefully and extract concrete, reproducible style rules without inventing facts or biographical details.",
-        "Return ONLY valid JSON matching the schema with: summary (1-2 crisp sentences), dos (4-6 concrete rules), donts (4-6 concrete patterns to avoid), bannedTerms (AI cliches or punctuation to ban), and rulesMarkdown (structured markdown guide with Core Cadence, Word Choice, Formatting & Punctuation, and Self-Check sections).",
+        "Analyze the user's real writing samples carefully across channels (chats, emails, documents) and extract concrete, reproducible style rules without inventing facts or biographical details.",
+        "Return ONLY valid JSON matching the schema with: summary (1-2 crisp sentences), dos (5-7 concrete habits including cadence, openings/closings, and punctuation), donts (5-7 concrete patterns to avoid), bannedTerms (AI cliches or punctuation to ban), and rulesMarkdown (structured markdown guide with Core Cadence, Word Choice, Channel Adaptations, Formatting & Punctuation, and Self-Check sections).",
       ].join("\n");
 
       const promptLines: string[] = [
         `Voice Name: ${voiceName}`,
         roleTag ? `Primary Use / Context: ${roleTag}` : "",
         `Desired Trait Dials (1=low, 5=high): ${traitsSummaryLine(traits)}`,
+        channelSummary ? `Corpus Channel Mix: ${channelSummary}` : "",
         userBanned.length > 0
           ? `User-banned words/punctuation: ${userBanned.join(", ")}`
           : "",
@@ -385,8 +388,8 @@ async function startServer() {
 
       if (cleanSamples.length > 0) {
         promptLines.push("\nWriting Samples to Analyze:");
-        cleanSamples.slice(0, 6).forEach((sample, idx) => {
-          promptLines.push(`\n--- SAMPLE ${idx + 1} ---\n${sample.slice(0, 2500)}`);
+        cleanSamples.slice(0, 24).forEach((sample, idx) => {
+          promptLines.push(`\n--- SAMPLE ${idx + 1} ---\n${sample.slice(0, 2000)}`);
         });
       }
 
@@ -433,9 +436,12 @@ async function startServer() {
             ).values()
           );
 
+          const strippedSamples = cleanSamples.map((s) =>
+            s.replace(/^\[[A-Z]+\s*·\s*[a-z-]+\]\n/, "").trim()
+          );
           const mergedSamples = Array.from(
-            new Set([...cleanSamples, ...(existingPack?.fewShotSamples || [])])
-          ).slice(0, 5);
+            new Set([...strippedSamples, ...(existingPack?.fewShotSamples || [])])
+          ).slice(0, 6);
 
           const pack: VoicePack = {
             schema: VOICE_PACK_SCHEMA_V1,
@@ -454,6 +460,79 @@ async function startServer() {
           };
 
           res.json({ pack, model });
+          return;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+
+      res.status(500).json({ error: formatErrorMessage(lastError) });
+    } catch (err) {
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  // Extract user's own writing bubbles from a chat/email screenshot for Voice Training
+  app.post("/api/voice/extract-image", async (req: Request, res: Response) => {
+    try {
+      const body = req.body as {
+        imageBase64?: string;
+        imageMimeType?: string;
+        senderHint?: string;
+        model?: string;
+      };
+      if (!body.imageBase64) {
+        res.status(400).json({ error: "Attach a screenshot image first." });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const senderHint = (body.senderHint || "").trim();
+      const prompt = senderHint
+        ? `Extract ONLY the exact messages written by "${senderHint}" (or the right-hand outgoing chat bubbles sent by the user) from this screenshot. Preserve their exact wording, spelling, and punctuation. Return JSON with a "samples" string array. Ignore incoming messages from other people, timestamps, and UI chrome.`
+        : `Extract ONLY the outgoing messages written by the user (typically the right-side sent bubbles in chat apps, or the main authored body in an email/document screenshot). Preserve exact wording, spelling, and punctuation. Return JSON with a "samples" string array. Ignore incoming messages from other people, timestamps, and UI chrome.`;
+
+      const candidates = resolveModelCandidates(body.model);
+      let lastError: unknown = null;
+
+      for (const model of candidates) {
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: prompt },
+                  {
+                    inlineData: {
+                      mimeType: body.imageMimeType || "image/jpeg",
+                      data: body.imageBase64,
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  samples: { type: Type.ARRAY, items: { type: Type.STRING } },
+                },
+                required: ["samples"],
+              },
+            },
+          });
+
+          const parsed = JSON.parse((response.text || "{}").trim()) as {
+            samples?: string[];
+          };
+          const samples = (parsed.samples || [])
+            .map((s) => (typeof s === "string" ? s.trim() : ""))
+            .filter((s) => s.length >= 4);
+
+          res.json({ samples, model });
           return;
         } catch (err) {
           lastError = err;

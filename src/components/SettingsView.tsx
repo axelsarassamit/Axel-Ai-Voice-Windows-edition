@@ -1,5 +1,16 @@
-import React, { useState } from "react";
-import { FileText, RotateCcw, Save, Sparkles } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import {
+  Cloud,
+  CloudUpload,
+  Copy,
+  FileText,
+  LogOut,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import {
   buildAllVoiceOptions,
   IMAGE_MODEL_OPTIONS,
@@ -10,21 +21,59 @@ import {
   TEXT_MODEL_OPTIONS,
   type AppSettings,
 } from "../lib/storage";
+import {
+  DRIVE_FOLDER_NAME,
+  DRIVE_SETTINGS_FILENAME,
+  DRIVE_SYNC_SCHEMA_V1,
+  type DriveSkillSyncState,
+  type DriveSyncState,
+} from "../lib/driveSync";
 import { DEFAULT_VOICE_RULES } from "../lib/defaultVoiceRules";
 import type { VoicePack } from "../lib/voicePack";
 import { ChoiceModal, ConfirmModal, SelectorButton } from "./UiPrimitives";
+import { PWAInstallButton } from "./PWAInstallButton";
+import { DesktopConnectionCard } from "./DesktopConnectionCard";
+import { GeminiSkillSyncCard } from "./GeminiSkillSyncCard";
 
 export function SettingsView({
   settings,
   customVoices,
+  userEmail,
+  driveState,
+  driveSkillState,
+  driveLoading,
+  hasUnsyncedChanges,
+  hotkey,
+  onHotkeyUpdated,
+  onOpenQuickRewriteTest,
   onSettingsChange,
+  onPullDrive,
+  onPullDriveSkill,
+  onImportSkillMarkdown,
+  onRequestSaveDrive,
+  onRequestDeleteDrive,
+  onSignOut,
   onOpenVoiceStudio,
   onOpenLicensing,
   onNotify,
 }: {
   settings: AppSettings;
   customVoices: VoicePack[];
-  onSettingsChange: (next: AppSettings) => void;
+  userEmail: string;
+  driveState: DriveSyncState | null;
+  driveSkillState: DriveSkillSyncState | null;
+  driveLoading: boolean;
+  hasUnsyncedChanges: boolean;
+  hotkey: string;
+  onHotkeyUpdated: (next: string) => void;
+  onOpenQuickRewriteTest: () => void;
+  onSettingsChange: (next: AppSettings, markDirty?: boolean) => void;
+  onPullDrive: () => void;
+  onPullDriveSkill: () => void;
+  onImportSkillMarkdown: (rawMarkdown: string, sourceLabel: string) => void;
+  onRequestSaveDrive: (overrideSettings?: AppSettings) => void;
+  onRequestDeleteDrive: () => void;
+  onSignOut: () => void;
   onOpenVoiceStudio: () => void;
   onOpenLicensing: () => void;
   onNotify: (msg: string) => void;
@@ -45,42 +94,193 @@ export function SettingsView({
   >(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
 
+  // Sync local form fields when settings are reloaded from Google Drive
+  useEffect(() => {
+    setTextModel(settings.textModel);
+    setScreenshotModel(settings.screenshotModel);
+    setDefaultVoice(settings.defaultVoice);
+    setDefaultProfile(settings.defaultProfile);
+    setRememberLastStyle(settings.rememberLastStyle);
+    setAxelStyle(settings.axelStyle);
+  }, [settings]);
+
   const textModelOpt =
     TEXT_MODEL_OPTIONS.find((m) => m.id === textModel) || TEXT_MODEL_OPTIONS[0];
   const imageModelOpt =
     IMAGE_MODEL_OPTIONS.find((m) => m.id === screenshotModel) ||
     IMAGE_MODEL_OPTIONS[0];
 
-  const handleSave = () => {
-    const next: AppSettings = {
-      ...settings,
-      textModel,
-      screenshotModel,
-      defaultVoice,
-      defaultProfile,
-      rememberLastStyle,
-      axelStyle: axelStyle.trim() || DEFAULT_VOICE_RULES,
-    };
+  const buildNextSettings = (): AppSettings => ({
+    ...settings,
+    textModel,
+    screenshotModel,
+    defaultVoice,
+    defaultProfile,
+    rememberLastStyle,
+    axelStyle: axelStyle.trim() || DEFAULT_VOICE_RULES,
+  });
+
+  const handleSaveAndSync = () => {
+    const next = buildNextSettings();
     saveSettings(next);
-    onSettingsChange(next);
-    onNotify("Settings saved");
+    onSettingsChange(next, true);
+    onRequestSaveDrive(next);
+  };
+
+  const handleCopyAndroidBridgeSpec = async () => {
+    const spec = JSON.stringify(
+      {
+        schema: DRIVE_SYNC_SCHEMA_V1,
+        googleDriveFolder: DRIVE_FOLDER_NAME,
+        fileName: DRIVE_SETTINGS_FILENAME,
+        fileId: driveState?.fileId || null,
+        scope: "https://www.googleapis.com/auth/drive.file",
+        note: "Sign in with the same Google account in Axel AI Writer Android and read/write this JSON file to keep Settings, Axel Voice Rules, Custom Voice Packs, and Learned Samples synchronized with Windows.",
+      },
+      null,
+      2
+    );
+    try {
+      await navigator.clipboard.writeText(spec);
+      onNotify("Copied Google Drive sync spec for Android");
+    } catch {
+      onNotify("Could not copy to clipboard");
+    }
   };
 
   return (
     <div className="space-y-4">
       <div>
         <div className="text-[11px] font-bold tracking-[0.11em] uppercase text-[#5CDCE2]">
-          CONFIGURATION
+          CONFIGURATION &amp; SYNC
         </div>
         <h1 className="text-2xl font-bold text-[#F5F8FC] mt-1">
-          Settings &amp; Models
+          Settings &amp; Google Drive Sync
         </h1>
         <p className="text-[13px] text-[#A5B8D0] mt-1">
-          Model routing, workflow defaults, and Axel&apos;s master voice rules.
+          Shared Google Drive storage for Windows &amp; Android, model routing, and Axel&apos;s master voice rules.
         </p>
       </div>
 
-      {/* 1. Model Routing Card */}
+      {/* 0. Windows Desktop Connection Hub & Global Hotkey Card */}
+      <DesktopConnectionCard
+        hotkey={hotkey}
+        onHotkeyUpdated={onHotkeyUpdated}
+        onOpenQuickRewriteTest={onOpenQuickRewriteTest}
+        onNotify={onNotify}
+      />
+
+      {/* 1. Google Drive Sync & Windows Desktop Card */}
+      <section className="rounded-[18px] bg-[#0F1726] border border-[#3DDC97]/45 p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-[0.11em] uppercase text-[#3DDC97]">
+            <Cloud className="w-3.5 h-3.5" />
+            GOOGLE DRIVE SYNC · WINDOWS &amp; ANDROID
+          </span>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#152136] text-[#A5B8D0] border border-[#22334D] hover:text-[#FF6B7A] hover:border-[#FF6B7A]/50 cursor-pointer"
+          >
+            <LogOut className="w-3 h-3" />
+            Sign out
+          </button>
+        </div>
+
+        <div className="rounded-[12px] bg-[#0B1220] border border-[#22334D] p-3 space-y-1 text-xs">
+          <div className="flex justify-between gap-2">
+            <span className="text-[#6E84A3]">Account</span>
+            <span className="text-[#F5F8FC] font-medium truncate">{userEmail}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-[#6E84A3]">Drive Path</span>
+            <span className="text-[#5CDCE2] font-mono truncate">
+              {DRIVE_FOLDER_NAME}/{DRIVE_SETTINGS_FILENAME}
+            </span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-[#6E84A3]">Schema</span>
+            <span className="text-[#A5B8D0] font-mono">{DRIVE_SYNC_SCHEMA_V1}</span>
+          </div>
+          {driveState?.fileId ? (
+            <div className="flex justify-between gap-2">
+              <span className="text-[#6E84A3]">Drive File ID</span>
+              <span className="text-[#A5B8D0] font-mono truncate max-w-[220px]">
+                {driveState.fileId}
+              </span>
+            </div>
+          ) : (
+            <div className="text-[#FFB547] pt-1">
+              Not yet saved to Google Drive. Click Save to Drive below to create the shared file.
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={driveLoading}
+            onClick={onPullDrive}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[12px] text-xs font-bold bg-[#152136] text-[#F5F8FC] border border-[#22334D] hover:border-[#5CDCE2]/60 disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#5CDCE2] ${driveLoading ? "animate-spin" : ""}`} />
+            Pull from Drive
+          </button>
+
+          <button
+            type="button"
+            disabled={driveLoading}
+            onClick={handleSaveAndSync}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[12px] text-xs font-bold bg-[#3DDC97] text-[#08131A] hover:brightness-105 disabled:opacity-50 cursor-pointer"
+          >
+            <CloudUpload className="w-3.5 h-3.5" />
+            {hasUnsyncedChanges ? "Save changes to Drive" : "Save to Drive"}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCopyAndroidBridgeSpec}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[12px] text-xs font-semibold bg-[#152136] text-[#A5B8D0] border border-[#22334D] hover:text-[#F5F8FC] cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            Copy Android Sync Spec
+          </button>
+
+          {driveState?.fileId ? (
+            <button
+              type="button"
+              disabled={driveLoading}
+              onClick={onRequestDeleteDrive}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[12px] text-xs font-semibold bg-[#FF6B7A]/15 text-[#FF6B7A] border border-[#FF6B7A]/45 hover:bg-[#FF6B7A]/25 disabled:opacity-50 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Delete cloud file
+            </button>
+          ) : null}
+        </div>
+
+        <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-[#22334D]/80">
+          <span className="text-xs text-[#A5B8D0]">
+            Run Axel AI Writer as a standalone app window on Windows.
+          </span>
+          <PWAInstallButton />
+        </div>
+      </section>
+
+      {/* 1.5 Gemini Skill Total Sync (`match-my-writing-style`) */}
+      <GeminiSkillSyncCard
+        settings={buildNextSettings()}
+        customVoices={customVoices}
+        driveSkillState={driveSkillState}
+        driveLoading={driveLoading}
+        hasUnsyncedChanges={hasUnsyncedChanges}
+        onRequestSaveAll={handleSaveAndSync}
+        onPullDriveSkill={onPullDriveSkill}
+        onImportSkillMarkdown={onImportSkillMarkdown}
+        onNotify={onNotify}
+      />
+
+      {/* 2. Model Routing Card */}
       <section className="rounded-[18px] bg-[#0F1726] border border-[#22334D] p-4 space-y-3">
         <div className="text-[11px] font-bold tracking-[0.11em] uppercase text-[#5CDCE2]">
           MODEL ROUTING
@@ -105,7 +305,7 @@ export function SettingsView({
         </p>
       </section>
 
-      {/* 2. Workflow Defaults Card */}
+      {/* 3. Workflow Defaults Card */}
       <section className="rounded-[18px] bg-[#0F1726] border border-[#22334D] p-4 space-y-3">
         <div className="text-[11px] font-bold tracking-[0.11em] uppercase text-[#5CDCE2]">
           WORKFLOW DEFAULTS
@@ -148,7 +348,7 @@ export function SettingsView({
         </button>
       </section>
 
-      {/* 3. Axel Master Voice Rules Card */}
+      {/* 4. Axel Master Voice Rules Card */}
       <section className="rounded-[18px] bg-[#0F1726] border border-[#22334D] p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-bold tracking-[0.11em] uppercase text-[#5CDCE2]">
@@ -189,11 +389,11 @@ export function SettingsView({
       {/* Save Primary CTA */}
       <button
         type="button"
-        onClick={handleSave}
+        onClick={handleSaveAndSync}
         className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-[14px] text-sm font-bold bg-[#5CDCE2] text-[#08131A] hover:brightness-105 transition-all cursor-pointer"
       >
         <Save className="w-4 h-4" />
-        Save settings
+        Save settings to Google Drive
       </button>
 
       {/* Licensing Card */}
@@ -202,10 +402,10 @@ export function SettingsView({
           VERSION &amp; LICENSING
         </div>
         <div className="text-sm font-bold text-[#F5F8FC]">
-          Axel AI Writer v2.0.2
+          Axel AI Writer v2.1.0
         </div>
         <p className="text-xs text-[#A5B8D0]">
-          Your settings and trained Voice Packs are saved locally in this browser.
+          Shared settings and trained Voice Packs are synced via your personal Google Drive.
         </p>
         <button
           type="button"
@@ -259,13 +459,13 @@ export function SettingsView({
       <ConfirmModal
         open={resetConfirmOpen}
         title="Reset Axel Voice Rules?"
-        message="This restores Axel's default VOICE_RULES.md template."
+        message="This restores Axel's default VOICE_RULES.md template locally. Save to Google Drive afterwards to update your synced cloud file."
         confirmLabel="Reset"
         onConfirm={() => {
           setAxelStyle(DEFAULT_VOICE_RULES);
           const next = { ...settings, axelStyle: DEFAULT_VOICE_RULES };
           saveSettings(next);
-          onSettingsChange(next);
+          onSettingsChange(next, true);
           onNotify("Restored default rules");
         }}
         onClose={() => setResetConfirmOpen(false)}

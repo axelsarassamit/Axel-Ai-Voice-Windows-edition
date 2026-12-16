@@ -34,16 +34,22 @@ export function WriterView({
   settings,
   customVoices,
   pendingImageFile,
+  pendingText,
   onConsumePendingImage,
+  onConsumePendingText,
   onSettingsChange,
+  onLearnedSampleSaved,
   onOpenVoiceStudio,
   onNotify,
 }: {
   settings: AppSettings;
   customVoices: VoicePack[];
   pendingImageFile: File | null;
+  pendingText?: string | null;
   onConsumePendingImage: () => void;
+  onConsumePendingText?: () => void;
   onSettingsChange: (next: AppSettings) => void;
+  onLearnedSampleSaved?: () => void;
   onOpenVoiceStudio: () => void;
   onNotify: (msg: string) => void;
 }) {
@@ -60,6 +66,13 @@ export function WriterView({
   const [selectedProfile, setSelectedProfile] = useState(initialProfile);
   const [instructions, setInstructions] = useState("");
   const [loadedImage, setLoadedImage] = useState<LoadedImage | null>(null);
+
+  useEffect(() => {
+    if (pendingText && pendingText.trim()) {
+      setSourceText(pendingText);
+      onConsumePendingText?.();
+    }
+  }, [pendingText, onConsumePendingText]);
 
   const [isStreaming, setIsStreaming] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{
@@ -303,6 +316,7 @@ export function WriterView({
     const targetVoiceId = isCustom ? selectedVoice : AXEL_VOICE_ID;
     const targetName = resolveVoiceLabel(targetVoiceId, customVoices);
     appendLearnedSample(targetVoiceId, edited);
+    onLearnedSampleSaved?.();
     onNotify(`Saved draft to ${targetName}'s Voice Studio samples`);
   };
 

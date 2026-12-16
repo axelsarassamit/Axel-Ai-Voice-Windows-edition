@@ -1,0 +1,74 @@
+appId: com.axel.aiwriter.windows
+productName: Axel AI Writer
+copyright: Copyright © 2026 Axel AI Writer
+directories:
+  buildResources: build
+  output: release
+protocols:
+  - name: Axel AI Writer
+    schemes:
+      - axel-writer
+extraResources:
+  - from: ../extensions/chromium-context-menu
+    to: extensions/chromium-context-menu
+  - from: ../.gemini/skills/match-my-writing-style
+    to: skills/match-my-writing-style
+files:
+  - dist-electron/**/*
+  - from: ../dist
+    to: app-dist
+    filter:
+      - "**/*"
+  - from: ../
+    to: licensing
+    filter:
+      - EULA.md
+      - THIRD_PARTY_NOTICES.md
+      - LICENSE
+  - from: ../public
+    to: assets
+    filter:
+      - pwa-512x512.png
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: appx
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Axel AI Writer
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  license: ../EULA.md
+  include: build/installer.nsh
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  artifactName: Axel-AI-Writer-Setup-${version}.exe
+appx:
+  applicationId: AxelAIWriter
+  identityName: AxelAIWriter.Desktop
+  publisher: CN=AxelAIWriter
+  publisherDisplayName: Axel AI Writer
+  displayName: Axel AI Writer
+  backgroundColor: "#070B12"
+  showNameOnTiles: true
+  setBuildNumber: true
+  addAutoLaunchExtension: true
+  languages:
+    - en-US
+    - sv-SE
+    - th-TH
+  artifactName: Axel-AI-Writer-Store-${version}-${arch}.${ext}
+portable:
+  artifactName: Axel-AI-Writer-Portable-${version}.exe

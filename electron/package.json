@@ -1,0 +1,24 @@
+{
+  "name": "axel-ai-writer-desktop",
+  "version": "2.1.0",
+  "description": "Standalone Windows Electron desktop application for Axel AI Writer with global rewrite hotkey, Windows DPAPI encrypted vault, direct Gemini execution, and Google Drive sync.",
+  "private": true,
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "build:main": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=cjs --external:electron --outfile=dist-electron/main.cjs && esbuild src/preload.ts --bundle --platform=node --target=node20 --format=cjs --external:electron --outfile=dist-electron/preload.cjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "npm run build:main && electron .",
+    "dist:installer": "npm run build:main && node scripts/build-store.mjs installer",
+    "dist:store": "npm run build:main && node scripts/build-store.mjs store",
+    "dist:win": "npm run build:main && node scripts/build-store.mjs all"
+  },
+  "dependencies": {
+    "@google/genai": "^3.9.0"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.2",
+    "typescript": "^5.8.3"
+  }
+}

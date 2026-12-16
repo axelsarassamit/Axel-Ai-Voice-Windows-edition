@@ -1,13 +1,20 @@
 {
   "name": "axel-ai-writer",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
+    "build:electron-ui": "node -e \"process.env.ELECTRON_BUILD='1'; import('child_process').then(c => c.execSync('npx vite build', { stdio: 'inherit', env: process.env }))\"",
     "start": "node server.ts",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "desktop:install": "npm --prefix electron install",
+    "desktop:dev": "npm --prefix electron run dev",
+    "desktop:build": "npm run build:electron-ui && npm --prefix electron run build:main",
+    "desktop:dist:installer": "npm run build:electron-ui && npm --prefix electron run dist:installer",
+    "desktop:dist:store": "npm run build:electron-ui && npm --prefix electron run dist:store",
+    "desktop:dist:win": "npm run build:electron-ui && npm --prefix electron run dist:win"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
@@ -18,13 +25,17 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "express": "^5.3.0",
+    "firebase": "^13.5.1",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.92.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
-    "vite": "^8.4.3"
+    "vite": "^8.4.3",
+    "vite-plugin-pwa": "^2.0.0"
   },
   "devDependencies": {}
 }

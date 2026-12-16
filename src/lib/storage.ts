@@ -270,6 +270,16 @@ export function appendLearnedSample(voiceId: string, sampleText: string): void {
   }
 }
 
+export function replaceLocalStateFromDrive(
+  settings: AppSettings,
+  customVoices: VoicePack[],
+  learnedSamples: Record<string, string[]>
+): void {
+  saveSettings(settings);
+  localStorage.setItem(KEYS.CUSTOM_VOICES, JSON.stringify(customVoices));
+  localStorage.setItem(KEYS.LEARNED_SAMPLES, JSON.stringify(learnedSamples));
+}
+
 export function buildAxelMasterPack(settings: AppSettings): VoicePack {
   return {
     schema: VOICE_PACK_SCHEMA_V1,

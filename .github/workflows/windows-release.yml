@@ -1,0 +1,103 @@
+name: Windows Installer & Microsoft Store Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      package_target:
+        description: "Windows package target to build"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - installer
+          - store
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install web studio dependencies
+        run: npm install
+
+      - name: Type-check web studio
+        run: npm run lint
+
+      - name: Build Studio UI bundle for Electron
+        shell: pwsh
+        env:
+          ELECTRON_BUILD: "1"
+        run: npm run build
+
+      - name: Install Electron desktop dependencies
+        working-directory: electron
+        run: npm install
+
+      - name: Type-check Electron main & preload
+        working-directory: electron
+        run: npm run typecheck
+
+      - name: Package Windows Setup Installer (.exe) & Microsoft Store (.appx)
+        working-directory: electron
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          MS_STORE_IDENTITY_NAME: ${{ secrets.MS_STORE_IDENTITY_NAME }}
+          MS_STORE_PUBLISHER: ${{ secrets.MS_STORE_PUBLISHER }}
+          MS_STORE_PUBLISHER_DISPLAY_NAME: ${{ secrets.MS_STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $target = "${{ inputs.package_target || 'all' }}"
+          if ($target -eq "installer") {
+            npm run dist:installer
+          } elseif ($target -eq "store") {
+            npm run dist:store
+          } else {
+            npm run dist:win
+          }
+
+      - name: Upload Windows Installer & Portable artifacts
+        if: ${{ (inputs.package_target || 'all') != 'store' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: axel-ai-writer-windows-installer
+          path: |
+            electron/release/Axel-AI-Writer-Setup-*.exe
+            electron/release/Axel-AI-Writer-Portable-*.exe
+            electron/release/*.blockmap
+          if-no-files-found: warn
+
+      - name: Upload Microsoft Store (.appx / MSIX) artifact
+        if: ${{ (inputs.package_target || 'all') != 'installer' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: axel-ai-writer-microsoft-store-appx
+          path: |
+            electron/release/*.appx
+            electron/release/*.msix
+          if-no-files-found: warn
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            electron/release/Axel-AI-Writer-Setup-*.exe
+            electron/release/Axel-AI-Writer-Store-*.appx
+            electron/release/Axel-AI-Writer-Portable-*.exe
+          generate_release_notes: true
