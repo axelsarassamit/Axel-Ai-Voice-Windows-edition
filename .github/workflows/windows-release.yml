@@ -70,33 +70,46 @@ jobs:
             npm run dist:win
           }
 
-      - name: Upload Windows Installer & Portable artifacts
-        if: ${{ (inputs.package_target || 'all') != 'store' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: axel-ai-writer-windows-installer
-          path: |
-            electron/release/Axel-AI-Writer-Setup-*.exe
-            electron/release/Axel-AI-Writer-Portable-*.exe
-            electron/release/*.blockmap
-          if-no-files-found: warn
+      - name: Determine GitHub Release tag
+        id: release_meta
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $tag = $env:GITHUB_REF -replace "^refs/tags/", ""
+            echo "tag=$tag" >> $env:GITHUB_OUTPUT
+            echo "prerelease=false" >> $env:GITHUB_OUTPUT
+            echo "title=Axel AI Writer $tag" >> $env:GITHUB_OUTPUT
+          } else {
+            echo "tag=windows-latest-build" >> $env:GITHUB_OUTPUT
+            echo "prerelease=true" >> $env:GITHUB_OUTPUT
+            echo "title=Axel AI Writer — Latest Windows Build" >> $env:GITHUB_OUTPUT
+          }
 
-      - name: Upload Microsoft Store (.appx / MSIX) artifact
-        if: ${{ (inputs.package_target || 'all') != 'installer' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: axel-ai-writer-microsoft-store-appx
-          path: |
-            electron/release/*.appx
-            electron/release/*.msix
-          if-no-files-found: warn
-
-      - name: Publish GitHub Release on version tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish installers directly to GitHub Releases (no artifact storage quota)
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: ${{ steps.release_meta.outputs.title }}
+          prerelease: ${{ steps.release_meta.outputs.prerelease }}
+          fail_on_unmatched_files: false
           files: |
             electron/release/Axel-AI-Writer-Setup-*.exe
             electron/release/Axel-AI-Writer-Store-*.appx
+            electron/release/Axel-AI-Writer-Store-*.msix
             electron/release/Axel-AI-Writer-Portable-*.exe
           generate_release_notes: true
+
+      - name: Write download summary
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.release_meta.outputs.tag }}"
+          $repo = $env:GITHUB_REPOSITORY
+          "## Axel AI Writer Windows Build Ready" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          "Download your Windows Installer (.exe) and Microsoft Store package (.appx) from **GitHub Releases**:" >> $env:GITHUB_STEP_SUMMARY
+          "https://github.com/$repo/releases/tag/$tag" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          Get-ChildItem -Path "electron/release" -File | Where-Object { $_.Extension -in ".exe",".appx",".msix" } | ForEach-Object {
+            $mb = [math]::Round($_.Length / 1MB, 1)
+            "- **$($_.Name)** ($mb MB)" >> $env:GITHUB_STEP_SUMMARY
+          }
