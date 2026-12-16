@@ -6,11 +6,23 @@ export interface DesktopVaultStatus {
   geminiKeyPreview: string | null;
   geminiVerifiedModel: string | null;
   geminiLastCheckedAt: string | null;
+  discoveredModels?: string[];
   googleConnected: boolean;
   googleUserEmail: string | null;
   googleClientIdConfigured: boolean;
   googleDesktopClientIdPreview?: string | null;
   hasGoogleDesktopSecret?: boolean;
+}
+
+export interface DesktopUpdateCheckResult {
+  ok: boolean;
+  currentVersion: string;
+  hasUpdate: boolean;
+  latestVersion?: string;
+  releaseUrl?: string;
+  downloadUrl?: string;
+  privateRepoNotice?: string;
+  error?: string;
 }
 
 export interface DesktopQuickRewritePayload {
@@ -39,6 +51,7 @@ export interface DesktopGeminiTestResult {
   ok: boolean;
   model?: string;
   latencyMs?: number;
+  discoveredModels?: string[];
   error?: string;
 }
 
@@ -181,6 +194,12 @@ export interface DesktopBridge {
       type: "chunk" | "done" | "error";
       text?: string;
       model?: string;
+      incomplete?: boolean;
+      usage?: {
+        promptTokens: number;
+        outputTokens: number;
+        thinkingTokens: number;
+      };
       error?: string;
     }) => void
   ) => () => void;
@@ -221,8 +240,9 @@ export interface DesktopBridge {
   }>;
   signOutGoogleLoopback: () => Promise<void>;
 
-  // Local licensing docs
+  // Local licensing docs & in-app update check
   getLicensingDocs: () => Promise<{ eula: string; notices: string }>;
+  checkForUpdates: () => Promise<DesktopUpdateCheckResult>;
 }
 
 declare global {

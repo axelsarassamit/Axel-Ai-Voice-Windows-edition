@@ -12,6 +12,7 @@ import {
 import { AxelLogo } from "./UiPrimitives";
 import { PWAInstallButton } from "./PWAInstallButton";
 import {
+  APP_VERSION,
   resolveVoiceLabel,
   type AppSettings,
 } from "../lib/storage";
@@ -111,7 +112,7 @@ export function HomeView({
               </span>
             </div>
             <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#5CDCE2]/15 text-[#5CDCE2] border border-[#5CDCE2]/35">
-              v2.0.2
+              v{APP_VERSION}
             </span>
           </div>
 

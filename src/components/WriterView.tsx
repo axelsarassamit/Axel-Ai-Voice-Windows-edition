@@ -15,6 +15,7 @@ import {
   ACTION_OPTIONS,
   buildAllVoiceOptions,
   PROFILE_OPTIONS,
+  recordDailyUsage,
   recordLastStyle,
   resolveProfileLabel,
   resolveVoiceLabel,
@@ -75,6 +76,7 @@ export function WriterView({
   }, [pendingText, onConsumePendingText]);
 
   const [isStreaming, setIsStreaming] = useState(false);
+  const [incompleteWarning, setIncompleteWarning] = useState(false);
   const [statusMessage, setStatusMessage] = useState<{
     text: string;
     tone: "cyan" | "emerald" | "amber" | "coral";
@@ -192,6 +194,7 @@ export function WriterView({
     const modelPref = loadedImage ? settings.screenshotModel : settings.textModel;
 
     setIsStreaming(true);
+    setIncompleteWarning(false);
     setStatusMessage({ text: "Streaming draft…", tone: "cyan" });
     let revealed = false;
 
@@ -220,6 +223,14 @@ export function WriterView({
         },
       });
 
+      recordDailyUsage({
+        inputChars: effectiveSource.length,
+        outputChars: result.text.length,
+        promptTokens: result.usage?.promptTokens,
+        outputTokens: result.usage?.outputTokens,
+        thinkingTokens: result.usage?.thinkingTokens,
+      });
+
       const updatedSettings = recordLastStyle(selectedVoice, effectiveProfile);
       onSettingsChange(updatedSettings);
 
@@ -230,9 +241,12 @@ export function WriterView({
       });
       setOutputText(result.text);
       setShowOutput(true);
+      setIncompleteWarning(Boolean(result.incomplete));
       setStatusMessage({
-        text: `Ready · ${result.model.replace(/^gemini-/, "")}`,
-        tone: "emerald",
+        text: result.incomplete
+          ? `Incomplete (token limit) · ${result.model.replace(/^gemini-/, "")}`
+          : `Ready · ${result.model.replace(/^gemini-/, "")}`,
+        tone: result.incomplete ? "amber" : "emerald",
       });
     } catch (err) {
       if (controller.signal.aborted) {
@@ -636,6 +650,12 @@ export function WriterView({
             placeholder="Your finished text appears here"
             className="w-full rounded-[14px] bg-[#0B1220] border border-[#22334D] focus:border-[#5CDCE2] focus:outline-none px-3.5 py-3 text-[15px] text-[#F5F8FC] placeholder:text-[#6E84A3] resize-y leading-relaxed"
           />
+
+          {incompleteWarning ? (
+            <div className="rounded-[12px] bg-[#FFB547]/15 border border-[#FFB547]/45 px-3 py-2 text-xs text-[#FFB547] font-medium">
+              Output reached the model token limit and may be incomplete. Consider Make shorter or regenerating.
+            </div>
+          ) : null}
 
           {/* Primary & Secondary Output Actions */}
           <button

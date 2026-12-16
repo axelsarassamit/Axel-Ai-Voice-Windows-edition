@@ -717,7 +717,10 @@ function registerIpcHandlers(): void {
 
   // DPAPI Credential Vault & Personal Gemini Connection
   ipcMain.handle("vault:status", () =>
-    getVaultPublicStatus(ENV_GOOGLE_DESKTOP_CLIENT_ID)
+    getVaultPublicStatus(
+      ENV_GOOGLE_DESKTOP_CLIENT_ID,
+      ENV_GOOGLE_DESKTOP_CLIENT_SECRET
+    )
   );
   ipcMain.handle("vault:save-gemini-key", (_evt, apiKey: unknown) => {
     try {
@@ -725,7 +728,10 @@ function registerIpcHandlers(): void {
       saveGeminiApiKey(apiKey);
       return {
         ok: true,
-        status: getVaultPublicStatus(ENV_GOOGLE_DESKTOP_CLIENT_ID),
+        status: getVaultPublicStatus(
+          ENV_GOOGLE_DESKTOP_CLIENT_ID,
+          ENV_GOOGLE_DESKTOP_CLIENT_SECRET
+        ),
       };
     } catch (err) {
       return {
@@ -736,7 +742,10 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle("vault:clear-gemini-key", () => {
     clearGeminiApiKey();
-    return getVaultPublicStatus(ENV_GOOGLE_DESKTOP_CLIENT_ID);
+    return getVaultPublicStatus(
+      ENV_GOOGLE_DESKTOP_CLIENT_ID,
+      ENV_GOOGLE_DESKTOP_CLIENT_SECRET
+    );
   });
   ipcMain.handle(
     "vault:save-google-oauth",
@@ -753,7 +762,10 @@ function registerIpcHandlers(): void {
         );
         return {
           ok: true,
-          status: getVaultPublicStatus(ENV_GOOGLE_DESKTOP_CLIENT_ID),
+          status: getVaultPublicStatus(
+            ENV_GOOGLE_DESKTOP_CLIENT_ID,
+            ENV_GOOGLE_DESKTOP_CLIENT_SECRET
+          ),
         };
       } catch (err) {
         return {
@@ -768,7 +780,10 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle("vault:clear-google-oauth", () => {
     clearGoogleDesktopOAuthConfig();
-    return getVaultPublicStatus(ENV_GOOGLE_DESKTOP_CLIENT_ID);
+    return getVaultPublicStatus(
+      ENV_GOOGLE_DESKTOP_CLIENT_ID,
+      ENV_GOOGLE_DESKTOP_CLIENT_SECRET
+    );
   });
   ipcMain.handle("gemini:test", async (_evt, model?: unknown) => {
     const apiKey = getGeminiApiKey();
@@ -848,6 +863,8 @@ function registerIpcHandlers(): void {
               type: "done",
               text: done.text,
               model: done.model,
+              incomplete: done.incomplete,
+              usage: done.usage,
             });
           }
         })
@@ -1031,6 +1048,104 @@ function registerIpcHandlers(): void {
       eula: readDoc("EULA.md", "See EULA.md in the Axel AI Writer repository."),
       notices: readDoc("THIRD_PARTY_NOTICES.md", ""),
     };
+  });
+
+  // In-app update check against GitHub Releases
+  ipcMain.handle("app:check-updates", async () => {
+    const currentVersion = app.getVersion() || "2.2.0";
+    const parseSemver = (v: string) => {
+      const match = v.trim().match(/(\d+)\.(\d+)\.(\d+)/);
+      return match
+        ? [Number(match[1]), Number(match[2]), Number(match[3])]
+        : [0, 0, 0];
+    };
+    const isNewer = (candidate: string, current: string) => {
+      const a = parseSemver(candidate);
+      const b = parseSemver(current);
+      for (let i = 0; i < 3; i++) {
+        if (a[i] !== b[i]) return a[i] > b[i];
+      }
+      return false;
+    };
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10_000);
+      const res = await fetch(
+        "https://api.github.com/repos/axelsarassamit/Axel-Ai-Voice-Windows-edition/releases",
+        {
+          headers: {
+            Accept: "application/vnd.github+json",
+            "User-Agent": `Axel-AI-Writer-Desktop/${currentVersion}`,
+          },
+          signal: controller.signal,
+        }
+      ).finally(() => clearTimeout(timer));
+
+      if (res.status === 404 || res.status === 401 || res.status === 403) {
+        return {
+          ok: true,
+          currentVersion,
+          hasUpdate: false,
+          privateRepoNotice:
+            "Private repository — in-app GitHub release checks activate automatically if made public, or download builds from your GitHub Actions releases.",
+        };
+      }
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          currentVersion,
+          hasUpdate: false,
+          error: `GitHub Releases returned HTTP ${res.status}`,
+        };
+      }
+
+      const releases = (await res.json()) as Array<{
+        tag_name?: string;
+        html_url?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
+      }>;
+
+      let bestVer = currentVersion;
+      let bestReleaseUrl = "";
+      let bestDownloadUrl = "";
+
+      for (const rel of releases || []) {
+        const tagVer = (rel.tag_name || "").replace(/^v/i, "");
+        const setupAsset = (rel.assets || []).find((a) =>
+          /Axel-AI-Writer-Setup-.*\.exe$/i.test(a.name || "")
+        );
+        const assetVer = setupAsset?.name?.match(/(\d+\.\d+\.\d+)/)?.[1] || "";
+        const candidateVer = /(\d+\.\d+\.\d+)/.test(tagVer) ? tagVer : assetVer;
+        if (candidateVer && isNewer(candidateVer, bestVer)) {
+          bestVer = candidateVer;
+          bestReleaseUrl = rel.html_url || "";
+          bestDownloadUrl = setupAsset?.browser_download_url || rel.html_url || "";
+        }
+      }
+
+      return {
+        ok: true,
+        currentVersion,
+        hasUpdate: isNewer(bestVer, currentVersion),
+        latestVersion: bestVer,
+        releaseUrl:
+          bestReleaseUrl ||
+          "https://github.com/axelsarassamit/Axel-Ai-Voice-Windows-edition/releases",
+        downloadUrl: bestDownloadUrl || bestReleaseUrl || undefined,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        currentVersion,
+        hasUpdate: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not check for Windows updates.",
+      };
+    }
   });
 }
 

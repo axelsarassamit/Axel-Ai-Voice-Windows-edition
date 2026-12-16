@@ -11,7 +11,14 @@ export interface SelectOption {
   subtitle?: string;
 }
 
+export const APP_VERSION = "2.2.0";
 export const AUTO_MODEL = "auto";
+
+export function isValidModelId(id: unknown): id is string {
+  if (typeof id !== "string") return false;
+  const trimmed = id.trim();
+  return trimmed === AUTO_MODEL || /^gemini-[a-z0-9.-]+$/i.test(trimmed);
+}
 
 export const TEXT_MODEL_OPTIONS: SelectOption[] = [
   {
@@ -20,14 +27,64 @@ export const TEXT_MODEL_OPTIONS: SelectOption[] = [
     subtitle: "Best available Gemini model for writing",
   },
   {
-    id: "gemini-4-hydrogen",
-    title: "Gemini 4 Hydrogen",
-    subtitle: "Fast, natural writing and multimodal reasoning",
+    id: "gemini-3.8-flash",
+    title: "Gemini 3.8 Flash",
+    subtitle: "Latest fast text and multimodal reasoning",
+  },
+  {
+    id: "gemini-3.7-flash",
+    title: "Gemini 3.7 Flash",
+    subtitle: "Advanced text and vision",
+  },
+  {
+    id: "gemini-3.6-flash",
+    title: "Gemini 3.6 Flash",
+    subtitle: "Multimodal writing",
+  },
+  {
+    id: "gemini-3.5-flash",
+    title: "Gemini 3.5 Flash",
+    subtitle: "Stronger structured writing",
   },
   {
     id: "gemini-3.5-flash-lite",
     title: "Gemini 3.5 Flash-Lite",
     subtitle: "Ultra-fast low-latency drafts and quick edits",
+  },
+  {
+    id: "gemini-3.1-flash-lite",
+    title: "Gemini 3.1 Flash-Lite",
+    subtitle: "Efficient everyday rewrites",
+  },
+  {
+    id: "gemini-3.1-pro-preview",
+    title: "Gemini 3.1 Pro Preview",
+    subtitle: "Deepest reasoning and nuanced rewrites",
+  },
+  {
+    id: "gemini-3-flash-preview",
+    title: "Gemini 3 Flash Preview",
+    subtitle: "Preview multimodal Flash",
+  },
+  {
+    id: "gemini-2.5-flash",
+    title: "Gemini 2.5 Flash",
+    subtitle: "Balanced speed and quality",
+  },
+  {
+    id: "gemini-2.5-flash-lite",
+    title: "Gemini 2.5 Flash-Lite",
+    subtitle: "Lowest-cost rapid drafts",
+  },
+  {
+    id: "gemini-2.5-pro",
+    title: "Gemini 2.5 Pro",
+    subtitle: "Complex long-form writing",
+  },
+  {
+    id: "gemini-4-hydrogen",
+    title: "Gemini 4 Hydrogen (Web Studio hosted)",
+    subtitle: "Default Web Studio server proxy model",
   },
 ];
 
@@ -38,14 +95,64 @@ export const IMAGE_MODEL_OPTIONS: SelectOption[] = [
     subtitle: "Best available Gemini vision model for screenshots",
   },
   {
-    id: "gemini-4-hydrogen",
-    title: "Gemini 4 Hydrogen",
-    subtitle: "High-accuracy screenshot reading and reply drafting",
+    id: "gemini-3.8-flash",
+    title: "Gemini 3.8 Flash",
+    subtitle: "Latest screenshot reading and reply drafting",
+  },
+  {
+    id: "gemini-3.7-flash",
+    title: "Gemini 3.7 Flash",
+    subtitle: "Advanced screenshot vision",
+  },
+  {
+    id: "gemini-3.6-flash",
+    title: "Gemini 3.6 Flash",
+    subtitle: "Multimodal screenshot reading",
+  },
+  {
+    id: "gemini-3.5-flash",
+    title: "Gemini 3.5 Flash",
+    subtitle: "Stronger vision extraction",
   },
   {
     id: "gemini-3.5-flash-lite",
     title: "Gemini 3.5 Flash-Lite",
     subtitle: "Fast screenshot vision processing",
+  },
+  {
+    id: "gemini-3.1-flash-lite",
+    title: "Gemini 3.1 Flash-Lite",
+    subtitle: "Efficient vision processing",
+  },
+  {
+    id: "gemini-3.1-pro-preview",
+    title: "Gemini 3.1 Pro Preview",
+    subtitle: "Complex screenshot threads",
+  },
+  {
+    id: "gemini-3-flash-preview",
+    title: "Gemini 3 Flash Preview",
+    subtitle: "Preview multimodal vision",
+  },
+  {
+    id: "gemini-2.5-flash",
+    title: "Gemini 2.5 Flash",
+    subtitle: "Balanced screenshot reading",
+  },
+  {
+    id: "gemini-2.5-flash-lite",
+    title: "Gemini 2.5 Flash-Lite",
+    subtitle: "Low-cost vision processing",
+  },
+  {
+    id: "gemini-2.5-pro",
+    title: "Gemini 2.5 Pro",
+    subtitle: "Complex dense screenshots",
+  },
+  {
+    id: "gemini-4-hydrogen",
+    title: "Gemini 4 Hydrogen (Web Studio hosted)",
+    subtitle: "Default Web Studio server proxy vision model",
   },
 ];
 
@@ -134,12 +241,25 @@ export interface AppSettings {
   lastVoice: string;
   lastProfile: string;
   axelStyle: string;
+  autoGenerateOnSelection?: boolean;
+}
+
+export interface DailyUsage {
+  day: string;
+  requests: number;
+  inputChars: number;
+  outputChars: number;
+  promptTokens: number;
+  outputTokens: number;
+  thinkingTokens: number;
 }
 
 const KEYS = {
   SETTINGS: "axel_ai_writer_settings_v2",
   CUSTOM_VOICES: "axel_ai_writer_custom_voices_v1",
   LEARNED_SAMPLES: "axel_ai_writer_learned_samples_v1",
+  LAST_DRIVE_SYNC: "axel_ai_writer_last_drive_sync_v1",
+  DAILY_USAGE: "axel_ai_writer_daily_usage_v1",
 };
 
 const MAX_SAMPLES_PER_VOICE = 8;
@@ -153,6 +273,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   lastVoice: AXEL_VOICE_ID,
   lastProfile: "natural",
   axelStyle: DEFAULT_VOICE_RULES,
+  autoGenerateOnSelection: true,
 };
 
 export function loadSettings(): AppSettings {
@@ -160,11 +281,11 @@ export function loadSettings(): AppSettings {
     const raw = localStorage.getItem(KEYS.SETTINGS);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    const validText = TEXT_MODEL_OPTIONS.some((m) => m.id === parsed.textModel)
-      ? (parsed.textModel as string)
+    const validText = isValidModelId(parsed.textModel)
+      ? parsed.textModel.trim()
       : AUTO_MODEL;
-    const validImage = IMAGE_MODEL_OPTIONS.some((m) => m.id === parsed.screenshotModel)
-      ? (parsed.screenshotModel as string)
+    const validImage = isValidModelId(parsed.screenshotModel)
+      ? parsed.screenshotModel.trim()
       : AUTO_MODEL;
     return {
       textModel: validText,
@@ -181,6 +302,10 @@ export function loadSettings(): AppSettings {
         typeof parsed.axelStyle === "string" && parsed.axelStyle.trim()
           ? parsed.axelStyle
           : DEFAULT_VOICE_RULES,
+      autoGenerateOnSelection:
+        typeof parsed.autoGenerateOnSelection === "boolean"
+          ? parsed.autoGenerateOnSelection
+          : true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -189,6 +314,93 @@ export function loadSettings(): AppSettings {
 
 export function saveSettings(next: AppSettings): void {
   localStorage.setItem(KEYS.SETTINGS, JSON.stringify(next));
+}
+
+export function getLastDriveSyncAt(): string | null {
+  try {
+    const val = localStorage.getItem(KEYS.LAST_DRIVE_SYNC);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setLastDriveSyncAt(iso: string | null): void {
+  try {
+    if (!iso) {
+      localStorage.removeItem(KEYS.LAST_DRIVE_SYNC);
+    } else {
+      localStorage.setItem(KEYS.LAST_DRIVE_SYNC, iso);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+function todayIsoDay(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function loadDailyUsage(): DailyUsage {
+  const today = todayIsoDay();
+  const empty: DailyUsage = {
+    day: today,
+    requests: 0,
+    inputChars: 0,
+    outputChars: 0,
+    promptTokens: 0,
+    outputTokens: 0,
+    thinkingTokens: 0,
+  };
+  try {
+    const raw = localStorage.getItem(KEYS.DAILY_USAGE);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<DailyUsage>;
+    if (parsed.day !== today) {
+      localStorage.setItem(KEYS.DAILY_USAGE, JSON.stringify(empty));
+      return empty;
+    }
+    return {
+      day: today,
+      requests: Math.max(0, Number(parsed.requests) || 0),
+      inputChars: Math.max(0, Number(parsed.inputChars) || 0),
+      outputChars: Math.max(0, Number(parsed.outputChars) || 0),
+      promptTokens: Math.max(0, Number(parsed.promptTokens) || 0),
+      outputTokens: Math.max(0, Number(parsed.outputTokens) || 0),
+      thinkingTokens: Math.max(0, Number(parsed.thinkingTokens) || 0),
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function recordDailyUsage(delta: {
+  inputChars: number;
+  outputChars: number;
+  promptTokens?: number;
+  outputTokens?: number;
+  thinkingTokens?: number;
+}): DailyUsage {
+  const current = loadDailyUsage();
+  const updated: DailyUsage = {
+    day: current.day,
+    requests: current.requests + 1,
+    inputChars: current.inputChars + Math.max(0, delta.inputChars),
+    outputChars: current.outputChars + Math.max(0, delta.outputChars),
+    promptTokens: current.promptTokens + Math.max(0, delta.promptTokens || 0),
+    outputTokens: current.outputTokens + Math.max(0, delta.outputTokens || 0),
+    thinkingTokens: current.thinkingTokens + Math.max(0, delta.thinkingTokens || 0),
+  };
+  try {
+    localStorage.setItem(KEYS.DAILY_USAGE, JSON.stringify(updated));
+  } catch {
+    // Non-fatal
+  }
+  return updated;
 }
 
 export function recordLastStyle(voiceId: string, profileId: string): AppSettings {

@@ -12,8 +12,10 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  APP_VERSION,
   buildAllVoiceOptions,
   IMAGE_MODEL_OPTIONS,
+  loadDailyUsage,
   PROFILE_OPTIONS,
   resolveProfileLabel,
   resolveVoiceLabel,
@@ -104,11 +106,29 @@ export function SettingsView({
     setAxelStyle(settings.axelStyle);
   }, [settings]);
 
+  const textModelOptions = TEXT_MODEL_OPTIONS.some((m) => m.id === textModel)
+    ? TEXT_MODEL_OPTIONS
+    : [
+        ...TEXT_MODEL_OPTIONS,
+        { id: textModel, title: textModel, subtitle: "Synced / discovered Gemini model" },
+      ];
+  const imageModelOptions = IMAGE_MODEL_OPTIONS.some((m) => m.id === screenshotModel)
+    ? IMAGE_MODEL_OPTIONS
+    : [
+        ...IMAGE_MODEL_OPTIONS,
+        {
+          id: screenshotModel,
+          title: screenshotModel,
+          subtitle: "Synced / discovered Gemini vision model",
+        },
+      ];
+
   const textModelOpt =
-    TEXT_MODEL_OPTIONS.find((m) => m.id === textModel) || TEXT_MODEL_OPTIONS[0];
+    textModelOptions.find((m) => m.id === textModel) || textModelOptions[0];
   const imageModelOpt =
-    IMAGE_MODEL_OPTIONS.find((m) => m.id === screenshotModel) ||
-    IMAGE_MODEL_OPTIONS[0];
+    imageModelOptions.find((m) => m.id === screenshotModel) ||
+    imageModelOptions[0];
+  const dailyUsage = loadDailyUsage();
 
   const buildNextSettings = (): AppSettings => ({
     ...settings,
@@ -396,16 +416,30 @@ export function SettingsView({
         Save settings to Google Drive
       </button>
 
-      {/* Licensing Card */}
+      {/* Licensing & Daily Telemetry Card */}
       <section className="rounded-[18px] bg-[#0F1726] border border-[#22334D] p-4 space-y-2.5">
         <div className="text-[11px] font-bold tracking-[0.11em] uppercase text-[#5CDCE2]">
-          VERSION &amp; LICENSING
+          VERSION, TELEMETRY &amp; LICENSING
         </div>
         <div className="text-sm font-bold text-[#F5F8FC]">
-          Axel AI Writer v2.1.0
+          Axel AI Writer v{APP_VERSION}
+        </div>
+        <div className="rounded-[12px] bg-[#0B1220] border border-[#22334D] p-3 text-xs space-y-1">
+          <div className="flex justify-between gap-2">
+            <span className="text-[#6E84A3]">Today&apos;s usage ({dailyUsage.day})</span>
+            <span className="text-[#5CDCE2] font-mono font-medium">
+              {dailyUsage.requests} request(s)
+            </span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-[#6E84A3]">Tokens (prompt / out / thinking)</span>
+            <span className="text-[#A5B8D0] font-mono">
+              {dailyUsage.promptTokens.toLocaleString()} / {dailyUsage.outputTokens.toLocaleString()} / {dailyUsage.thinkingTokens.toLocaleString()}
+            </span>
+          </div>
         </div>
         <p className="text-xs text-[#A5B8D0]">
-          Shared settings and trained Voice Packs are synced via your personal Google Drive.
+          Shared settings and trained Voice Packs are synced via your personal Google Drive across Windows and Android.
         </p>
         <button
           type="button"
@@ -421,7 +455,7 @@ export function SettingsView({
       <ChoiceModal
         open={openPicker === "textModel"}
         title="Select Text Model"
-        options={TEXT_MODEL_OPTIONS}
+        options={textModelOptions}
         selectedId={textModel}
         onSelect={(opt) => setTextModel(opt.id)}
         onClose={() => setOpenPicker(null)}
@@ -430,7 +464,7 @@ export function SettingsView({
       <ChoiceModal
         open={openPicker === "screenshotModel"}
         title="Select Screenshot Model"
-        options={IMAGE_MODEL_OPTIONS}
+        options={imageModelOptions}
         selectedId={screenshotModel}
         onSelect={(opt) => setScreenshotModel(opt.id)}
         onClose={() => setOpenPicker(null)}
