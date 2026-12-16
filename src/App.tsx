@@ -67,10 +67,23 @@ export function App() {
   // Auth state gated by default per Google Workspace guidelines
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
+  const [offlineDesktopMode, setOfflineDesktopMode] = useState(false);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [desktopBridgeDone, setDesktopBridgeDone] = useState(false);
+
+  const desktopBridgeParams = React.useMemo(() => {
+    if (desktopMode || typeof window === "undefined") return null;
+    const params = new URLSearchParams(window.location.search);
+    const port = Number(params.get("desktopBridgePort"));
+    const state = params.get("bridgeState") || "";
+    if (!Number.isInteger(port) || port < 1024 || port > 65535 || state.length < 12) {
+      return null;
+    }
+    return { port, state };
+  }, [desktopMode]);
 
   // Desktop global hotkey, right-click context menu & Quick Rewrite Overlay state
   const [hotkey, setHotkey] = useState("CommandOrControl+Shift+Space");
@@ -124,6 +137,7 @@ export function App() {
       }
       setToken(null);
       setUserEmail(null);
+      setOfflineDesktopMode(false);
       setNeedsAuth(true);
       setAuthNotice(
         message ||
@@ -425,6 +439,36 @@ export function App() {
     };
   }, [desktop, applyParsedSkillMarkdown]);
 
+  const forwardTokenToDesktopBridge = useCallback(
+    async (accessToken: string, email: string) => {
+      if (!desktopBridgeParams) return;
+      try {
+        const res = await fetch(
+          `http://127.0.0.1:${desktopBridgeParams.port}/bridge-token`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              state: desktopBridgeParams.state,
+              accessToken,
+              email,
+            }),
+          }
+        );
+        if (res.ok) {
+          setDesktopBridgeDone(true);
+          notify("Connected your Windows desktop app to Google Drive");
+          window.history.replaceState({}, "", window.location.pathname);
+        }
+      } catch {
+        setAuthNotice(
+          "Could not reach Axel AI Writer on localhost. Make sure the Windows app is still open and waiting."
+        );
+      }
+    },
+    [desktopBridgeParams, notify]
+  );
+
   // Dual-mode Auth bootstrap: Electron DPAPI Loopback OAuth vs Web Firebase Auth
   useEffect(() => {
     if (desktop) {
@@ -435,6 +479,7 @@ export function App() {
           setUserEmail(res.email || "Connected Google account");
           setToken(res.accessToken);
           setNeedsAuth(false);
+          setOfflineDesktopMode(false);
           setIsCheckingAuth(false);
           void pullFromGoogleDrive(res.accessToken, true);
         } else {
@@ -452,11 +497,15 @@ export function App() {
 
     const unsubscribe = initAuth(
       (signedInUser, accessToken) => {
-        setUserEmail(signedInUser.email || "Connected Google account");
+        const email = signedInUser.email || "Connected Google account";
+        setUserEmail(email);
         setToken(accessToken);
         setNeedsAuth(false);
         setIsCheckingAuth(false);
         void pullFromGoogleDrive(accessToken, true);
+        if (desktopBridgeParams) {
+          void forwardTokenToDesktopBridge(accessToken, email);
+        }
       },
       () => {
         setUserEmail(null);
@@ -466,7 +515,12 @@ export function App() {
       }
     );
     return unsubscribe;
-  }, [desktop, pullFromGoogleDrive]);
+  }, [
+    desktop,
+    pullFromGoogleDrive,
+    desktopBridgeParams,
+    forwardTokenToDesktopBridge,
+  ]);
 
   const handleLogin = async () => {
     setIsLoggingIn(true);
@@ -481,19 +535,46 @@ export function App() {
         setUserEmail(res.email || "Connected Google account");
         setToken(res.accessToken);
         setNeedsAuth(false);
+        setOfflineDesktopMode(false);
         await pullFromGoogleDrive(res.accessToken, true);
         return;
       }
 
       const result = await googleSignIn();
-      setUserEmail(result.user.email || "Connected Google account");
+      const email = result.user.email || "Connected Google account";
+      setUserEmail(email);
       setToken(result.accessToken);
       setNeedsAuth(false);
+      if (desktopBridgeParams) {
+        await forwardTokenToDesktopBridge(result.accessToken, email);
+      }
       await pullFromGoogleDrive(result.accessToken, true);
     } catch {
       setAuthNotice(
         "Sign-in was cancelled or blocked. Please allow pop-ups and try again."
       );
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleDesktopBridgeLogin = async () => {
+    if (!desktop) return;
+    setIsLoggingIn(true);
+    setAuthNotice(null);
+    try {
+      const res = await desktop.signInGoogleViaStudioBridge();
+      if (!res.ok || !res.accessToken) {
+        setAuthNotice(
+          res.error || "Web Studio sign-in was cancelled or timed out."
+        );
+        return;
+      }
+      setUserEmail(res.email || "Connected Google account");
+      setToken(res.accessToken);
+      setNeedsAuth(false);
+      setOfflineDesktopMode(false);
+      await pullFromGoogleDrive(res.accessToken, true);
     } finally {
       setIsLoggingIn(false);
     }
@@ -511,6 +592,7 @@ export function App() {
     setDriveSkillState(null);
     setDriveError(null);
     setHasUnsyncedChanges(false);
+    setOfflineDesktopMode(false);
     setNeedsAuth(true);
     setAuthNotice(null);
   };
@@ -695,15 +777,28 @@ export function App() {
     );
   }
 
-  if (needsAuth) {
+  if (needsAuth && !offlineDesktopMode) {
     return (
       <div className="min-h-screen bg-[#070B12] text-[#F5F8FC] flex flex-col">
         <DesktopTitleBar hotkey={hotkey} />
         <div className="flex-1">
           <SignedOutConnect
             onSignIn={handleLogin}
+            onSignInViaStudioBridge={
+              desktop ? () => void handleDesktopBridgeLogin() : undefined
+            }
+            onContinueOfflineDesktop={
+              desktop
+                ? () => {
+                    setOfflineDesktopMode(true);
+                    setUserEmail("Local Windows Mode (Drive offline)");
+                  }
+                : undefined
+            }
             isSigningIn={isLoggingIn}
             notice={authNotice}
+            desktopBridgeActive={Boolean(desktopBridgeParams)}
+            desktopBridgeDone={desktopBridgeDone}
           />
         </div>
         <OfflineIndicator />
@@ -786,7 +881,20 @@ export function App() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
-            {hasUnsyncedChanges ? (
+            {offlineDesktopMode ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setOfflineDesktopMode(false);
+                  setNeedsAuth(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-bold bg-[#5CDCE2] text-[#08131A] hover:brightness-105 cursor-pointer whitespace-nowrap shrink-0"
+                title="Connect Google Drive for cloud sync"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Connect Drive</span>
+              </button>
+            ) : hasUnsyncedChanges ? (
               <button
                 type="button"
                 onClick={() => requestSaveToDrive()}

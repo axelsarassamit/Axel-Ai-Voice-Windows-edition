@@ -9,6 +9,8 @@ export interface DesktopVaultStatus {
   googleConnected: boolean;
   googleUserEmail: string | null;
   googleClientIdConfigured: boolean;
+  googleDesktopClientIdPreview?: string | null;
+  hasGoogleDesktopSecret?: boolean;
 }
 
 export interface DesktopQuickRewritePayload {
@@ -162,6 +164,11 @@ export interface DesktopBridge {
     apiKey: string
   ) => Promise<{ ok: boolean; status?: DesktopVaultStatus; error?: string }>;
   clearGeminiApiKey: () => Promise<DesktopVaultStatus>;
+  saveGoogleDesktopOAuth: (
+    clientId: string,
+    clientSecret?: string
+  ) => Promise<{ ok: boolean; status?: DesktopVaultStatus; error?: string }>;
+  clearGoogleDesktopOAuth: () => Promise<DesktopVaultStatus>;
   testGeminiConnection: (model?: string) => Promise<DesktopGeminiTestResult>;
   openExternalUrl: (url: string) => Promise<void>;
 
@@ -187,10 +194,20 @@ export interface DesktopBridge {
     model?: string;
   }) => Promise<{ samples: string[]; model: string }>;
 
-  // Direct Google OAuth Loopback (Drive + Gmail) with DPAPI token vault
+  // Direct Google OAuth Loopback (Drive + Gmail) & Web Studio Bridge
   signInGoogleLoopback: (options?: {
     clientId?: string;
+    clientSecret?: string;
     includeGmail?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    email?: string;
+    accessToken?: string;
+    needsDesktopOAuthSetup?: boolean;
+    error?: string;
+  }>;
+  signInGoogleViaStudioBridge: (options?: {
+    studioUrl?: string;
   }) => Promise<{
     ok: boolean;
     email?: string;

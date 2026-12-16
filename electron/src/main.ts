@@ -23,15 +23,19 @@ import {
 import {
   getValidGoogleAccessToken,
   signInGoogleLoopback,
+  signInViaWebStudioBridge,
 } from "./oauthLoopback";
 import {
   clearGeminiApiKey,
+  clearGoogleDesktopOAuthConfig,
   clearGoogleTokens,
   getGeminiApiKey,
+  getGoogleDesktopOAuthConfig,
   getSavedHotkey,
   getVaultPublicStatus,
   recordGeminiVerification,
   saveGeminiApiKey,
+  saveGoogleDesktopOAuthConfig,
   saveHotkey,
 } from "./vault";
 import {
@@ -56,9 +60,12 @@ const VALID_ACTIONS = new Set([
   "translate",
   "custom",
 ]);
-const DEFAULT_GOOGLE_CLIENT_ID =
-  process.env.GOOGLE_DESKTOP_CLIENT_ID ||
-  "172972523499-083nqui4igdr4sn6gd88p3ua2kahn3as.apps.googleusercontent.com";
+const ENV_GOOGLE_DESKTOP_CLIENT_ID = (
+  process.env.GOOGLE_DESKTOP_CLIENT_ID || ""
+).trim();
+const ENV_GOOGLE_DESKTOP_CLIENT_SECRET = (
+  process.env.GOOGLE_DESKTOP_CLIENT_SECRET || ""
+).trim();
 
 function getDistributionChannel():
   | "microsoft-store"
@@ -710,7 +717,7 @@ function registerIpcHandlers(): void {
 
   // DPAPI Credential Vault & Personal Gemini Connection
   ipcMain.handle("vault:status", () =>
-    getVaultPublicStatus(DEFAULT_GOOGLE_CLIENT_ID)
+    getVaultPublicStatus(ENV_GOOGLE_DESKTOP_CLIENT_ID)
   );
   ipcMain.handle("vault:save-gemini-key", (_evt, apiKey: unknown) => {
     try {
@@ -718,7 +725,7 @@ function registerIpcHandlers(): void {
       saveGeminiApiKey(apiKey);
       return {
         ok: true,
-        status: getVaultPublicStatus(DEFAULT_GOOGLE_CLIENT_ID),
+        status: getVaultPublicStatus(ENV_GOOGLE_DESKTOP_CLIENT_ID),
       };
     } catch (err) {
       return {
@@ -729,7 +736,39 @@ function registerIpcHandlers(): void {
   });
   ipcMain.handle("vault:clear-gemini-key", () => {
     clearGeminiApiKey();
-    return getVaultPublicStatus(DEFAULT_GOOGLE_CLIENT_ID);
+    return getVaultPublicStatus(ENV_GOOGLE_DESKTOP_CLIENT_ID);
+  });
+  ipcMain.handle(
+    "vault:save-google-oauth",
+    (_evt, payload: { clientId?: unknown; clientSecret?: unknown }) => {
+      try {
+        if (!payload || typeof payload.clientId !== "string") {
+          throw new Error("Google Desktop Client ID is required.");
+        }
+        saveGoogleDesktopOAuthConfig(
+          payload.clientId,
+          typeof payload.clientSecret === "string"
+            ? payload.clientSecret
+            : undefined
+        );
+        return {
+          ok: true,
+          status: getVaultPublicStatus(ENV_GOOGLE_DESKTOP_CLIENT_ID),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Could not save Desktop OAuth credentials.",
+        };
+      }
+    }
+  );
+  ipcMain.handle("vault:clear-google-oauth", () => {
+    clearGoogleDesktopOAuthConfig();
+    return getVaultPublicStatus(ENV_GOOGLE_DESKTOP_CLIENT_ID);
   });
   ipcMain.handle("gemini:test", async (_evt, model?: unknown) => {
     const apiKey = getGeminiApiKey();
@@ -878,16 +917,49 @@ function registerIpcHandlers(): void {
     }
   );
 
-  // Direct Google Loopback OAuth (Drive + Gmail)
+  // Direct Google Loopback OAuth (Desktop Client) + Web Studio Bridge fallback
   ipcMain.handle(
     "google:sign-in",
-    async (_evt, options?: { clientId?: string; includeGmail?: boolean }) => {
+    async (
+      _evt,
+      options?: {
+        clientId?: string;
+        clientSecret?: string;
+        includeGmail?: boolean;
+      }
+    ) => {
       try {
-        const clientId = (options?.clientId || DEFAULT_GOOGLE_CLIENT_ID).trim();
+        const savedCfg = getGoogleDesktopOAuthConfig();
+        const clientId = (
+          options?.clientId ||
+          savedCfg?.clientId ||
+          ENV_GOOGLE_DESKTOP_CLIENT_ID
+        ).trim();
+        const clientSecret = (
+          options?.clientSecret ||
+          savedCfg?.clientSecret ||
+          ENV_GOOGLE_DESKTOP_CLIENT_SECRET
+        ).trim();
+
+        if (!clientId) {
+          return {
+            ok: false,
+            needsDesktopOAuthSetup: true,
+            error:
+              "Desktop OAuth Client ID is not configured yet. Add a 'Desktop app' OAuth Client ID from Google Cloud Console below, or click 'Quick Sign-In via Web Studio'.",
+          };
+        }
+
         const stored = await signInGoogleLoopback({
           clientId,
+          clientSecret: clientSecret || undefined,
           includeGmail: options?.includeGmail ?? true,
         });
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
         return {
           ok: true,
           email: stored.email,
@@ -897,6 +969,38 @@ function registerIpcHandlers(): void {
         return {
           ok: false,
           error: err instanceof Error ? err.message : "Google sign-in failed.",
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    "google:sign-in-bridge",
+    async (_evt, options?: { studioUrl?: string }) => {
+      try {
+        const stored = await signInViaWebStudioBridge({
+          studioUrl:
+            typeof options?.studioUrl === "string"
+              ? options.studioUrl
+              : undefined,
+        });
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+        return {
+          ok: true,
+          email: stored.email,
+          accessToken: stored.accessToken,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Web Studio sign-in bridge failed.",
         };
       }
     }

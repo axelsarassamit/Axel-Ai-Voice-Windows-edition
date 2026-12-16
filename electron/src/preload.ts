@@ -95,6 +95,10 @@ const bridge = {
   saveGeminiApiKey: (apiKey: string) =>
     ipcRenderer.invoke("vault:save-gemini-key", apiKey),
   clearGeminiApiKey: () => ipcRenderer.invoke("vault:clear-gemini-key"),
+  saveGoogleDesktopOAuth: (clientId: string, clientSecret?: string) =>
+    ipcRenderer.invoke("vault:save-google-oauth", { clientId, clientSecret }),
+  clearGoogleDesktopOAuth: () =>
+    ipcRenderer.invoke("vault:clear-google-oauth"),
   testGeminiConnection: (model?: string) =>
     ipcRenderer.invoke("gemini:test", model),
   openExternalUrl: (url: string) => ipcRenderer.invoke("shell:open-external", url),
@@ -130,11 +134,14 @@ const bridge = {
   extractImageSamplesDirect: (req: unknown) =>
     ipcRenderer.invoke("gemini:extract-image", req),
 
-  // Direct Google OAuth Loopback (Drive + Gmail)
+  // Direct Google OAuth Loopback (Drive + Gmail) & Web Studio Bridge
   signInGoogleLoopback: (options?: {
     clientId?: string;
+    clientSecret?: string;
     includeGmail?: boolean;
   }) => ipcRenderer.invoke("google:sign-in", options),
+  signInGoogleViaStudioBridge: (options?: { studioUrl?: string }) =>
+    ipcRenderer.invoke("google:sign-in-bridge", options),
   getGoogleAccessToken: () => ipcRenderer.invoke("google:get-token"),
   signOutGoogleLoopback: () => ipcRenderer.invoke("google:sign-out"),
 

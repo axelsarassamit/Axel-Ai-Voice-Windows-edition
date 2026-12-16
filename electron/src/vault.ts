@@ -8,6 +8,12 @@ export interface StoredGoogleTokens {
   expiresAt: number;
   email: string;
   clientId: string;
+  clientSecret?: string;
+}
+
+export interface StoredGoogleDesktopOAuthConfig {
+  clientId: string;
+  clientSecret?: string;
 }
 
 interface EncryptedVaultFile {
@@ -17,6 +23,7 @@ interface EncryptedVaultFile {
   geminiVerifiedModel?: string | null;
   geminiLastCheckedAt?: string | null;
   googleTokensEnc?: string;
+  googleDesktopOAuthEnc?: string;
 }
 
 const DEFAULT_HOTKEY = "CommandOrControl+Shift+Space";
@@ -39,6 +46,7 @@ function readVaultRaw(): EncryptedVaultFile {
       geminiVerifiedModel: parsed.geminiVerifiedModel || null,
       geminiLastCheckedAt: parsed.geminiLastCheckedAt || null,
       googleTokensEnc: parsed.googleTokensEnc,
+      googleDesktopOAuthEnc: parsed.googleDesktopOAuthEnc,
     };
   } catch {
     return { version: 1, hotkey: DEFAULT_HOTKEY };
@@ -122,6 +130,54 @@ export function clearGeminiApiKey(): void {
   writeVaultRaw(vault);
 }
 
+export function getGoogleDesktopOAuthConfig(): StoredGoogleDesktopOAuthConfig | null {
+  const vault = readVaultRaw();
+  const raw = decryptSecret(vault.googleDesktopOAuthEnc);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredGoogleDesktopOAuthConfig>;
+    if (typeof parsed.clientId === "string" && parsed.clientId.trim()) {
+      return {
+        clientId: parsed.clientId.trim(),
+        clientSecret:
+          typeof parsed.clientSecret === "string" && parsed.clientSecret.trim()
+            ? parsed.clientSecret.trim()
+            : undefined,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveGoogleDesktopOAuthConfig(
+  clientId: string,
+  clientSecret?: string
+): void {
+  const cleanId = clientId.trim();
+  if (!cleanId.includes(".apps.googleusercontent.com")) {
+    throw new Error(
+      "Enter a valid Google Desktop OAuth Client ID (ending in .apps.googleusercontent.com)."
+    );
+  }
+  const cleanSecret = (clientSecret || "").trim() || undefined;
+  const vault = readVaultRaw();
+  vault.googleDesktopOAuthEnc = encryptSecret(
+    JSON.stringify({
+      clientId: cleanId,
+      clientSecret: cleanSecret,
+    } satisfies StoredGoogleDesktopOAuthConfig)
+  );
+  writeVaultRaw(vault);
+}
+
+export function clearGoogleDesktopOAuthConfig(): void {
+  const vault = readVaultRaw();
+  delete vault.googleDesktopOAuthEnc;
+  writeVaultRaw(vault);
+}
+
 export function getGoogleTokens(): StoredGoogleTokens | null {
   const vault = readVaultRaw();
   const raw = decryptSecret(vault.googleTokensEnc);
@@ -145,10 +201,13 @@ export function clearGoogleTokens(): void {
   writeVaultRaw(vault);
 }
 
-export function getVaultPublicStatus(defaultClientId?: string) {
+export function getVaultPublicStatus(envDesktopClientId?: string) {
   const vault = readVaultRaw();
   const key = decryptSecret(vault.geminiKeyEnc);
   const google = getGoogleTokens();
+  const oauthCfg = getGoogleDesktopOAuthConfig();
+  const activeClientId = oauthCfg?.clientId || envDesktopClientId || null;
+
   return {
     encryptionAvailable: safeStorage.isEncryptionAvailable(),
     hasGeminiKey: Boolean(key),
@@ -157,6 +216,8 @@ export function getVaultPublicStatus(defaultClientId?: string) {
     geminiLastCheckedAt: vault.geminiLastCheckedAt || null,
     googleConnected: Boolean(google?.accessToken),
     googleUserEmail: google?.email || null,
-    googleClientIdConfigured: Boolean(google?.clientId || defaultClientId),
+    googleClientIdConfigured: Boolean(activeClientId),
+    googleDesktopClientIdPreview: maskApiKey(activeClientId),
+    hasGoogleDesktopSecret: Boolean(oauthCfg?.clientSecret),
   };
 }
