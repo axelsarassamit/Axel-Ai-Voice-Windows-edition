@@ -123,6 +123,20 @@ export function SignedOutConnect({
     }
   };
 
+  const handleClearCustomOAuth = async () => {
+    if (!desktop) return;
+    setSavingOAuth(true);
+    setSetupError(null);
+    try {
+      const status = await desktop.clearGoogleDesktopOAuth();
+      setVault(status);
+      setClientIdInput("");
+      setClientSecretInput("");
+    } finally {
+      setSavingOAuth(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#070B12] text-[#F5F8FC] flex items-center justify-center p-4">
       <div className="w-full max-w-xl space-y-4">
@@ -328,8 +342,20 @@ export function SignedOutConnect({
                       Google requires a <strong className="text-[#F5F8FC]">Desktop app</strong> OAuth Client ID for native Windows loopback sign-in (Web Client IDs return <code className="font-mono text-[#FFB547]">redirect_uri_mismatch</code>). In Google Cloud Console, click <strong className="text-[#F5F8FC]">Create Credentials → OAuth client ID → Desktop app</strong> and paste the Client ID and Client Secret below (encrypted with Windows DPAPI).
                     </p>
                     {vault?.googleDesktopClientIdPreview ? (
-                      <div className="text-[11px] text-[#3DDC97] font-mono">
-                        Saved Desktop Client: {vault.googleDesktopClientIdPreview}
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="text-[11px] text-[#3DDC97] font-mono">
+                          Active Desktop Client ({vault.oauthSource === "custom" ? "Custom override" : "Bundled"}): {vault.googleDesktopClientIdPreview}
+                        </div>
+                        {vault.oauthSource === "custom" ? (
+                          <button
+                            type="button"
+                            disabled={savingOAuth}
+                            onClick={() => void handleClearCustomOAuth()}
+                            className="px-2.5 py-1 rounded-[8px] text-[11px] font-semibold bg-[#FF6B7A]/15 text-[#FF6B7A] border border-[#FF6B7A]/40 hover:bg-[#FF6B7A]/25 disabled:opacity-45 cursor-pointer"
+                          >
+                            Reset to Bundled OAuth
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
                     <input

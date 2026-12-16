@@ -8,10 +8,10 @@ const require = createRequire(path.join(electronDir, "package.json"));
 const esbuild = require("esbuild");
 
 // Optionally inject build-time Desktop OAuth credentials from CI secrets (never committed to git)
-const desktopClientId = (process.env.GOOGLE_DESKTOP_CLIENT_ID || "").trim();
+const desktopClientId = (process.env.GOOGLE_DESKTOP_CLIENT_ID || "").replace(/[\s"']+/g, "");
 const desktopClientSecret = (
   process.env.GOOGLE_DESKTOP_CLIENT_SECRET || ""
-).trim();
+).replace(/[\s"']+/g, "");
 
 const define = {};
 if (desktopClientId) {

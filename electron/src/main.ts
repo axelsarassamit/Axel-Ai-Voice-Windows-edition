@@ -37,6 +37,7 @@ import {
   saveGeminiApiKey,
   saveGoogleDesktopOAuthConfig,
   saveHotkey,
+  syncBundledDesktopOAuthConfig,
 } from "./vault";
 import {
   getLocalSkillSyncStatus,
@@ -62,10 +63,10 @@ const VALID_ACTIONS = new Set([
 ]);
 const ENV_GOOGLE_DESKTOP_CLIENT_ID = (
   process.env.GOOGLE_DESKTOP_CLIENT_ID || ""
-).trim();
+).replace(/[\s"']+/g, "");
 const ENV_GOOGLE_DESKTOP_CLIENT_SECRET = (
   process.env.GOOGLE_DESKTOP_CLIENT_SECRET || ""
-).trim();
+).replace(/[\s"']+/g, "");
 
 function getDistributionChannel():
   | "microsoft-store"
@@ -946,17 +947,28 @@ function registerIpcHandlers(): void {
       }
     ) => {
       try {
+        syncBundledDesktopOAuthConfig(ENV_GOOGLE_DESKTOP_CLIENT_ID);
         const savedCfg = getGoogleDesktopOAuthConfig();
-        const clientId = (
-          options?.clientId ||
-          savedCfg?.clientId ||
-          ENV_GOOGLE_DESKTOP_CLIENT_ID
-        ).trim();
-        const clientSecret = (
-          options?.clientSecret ||
-          savedCfg?.clientSecret ||
-          ENV_GOOGLE_DESKTOP_CLIENT_SECRET
-        ).trim();
+        const sanitize = (v?: string) => (v || "").replace(/[\s"']+/g, "");
+        const optId = sanitize(options?.clientId);
+        const optSecret = sanitize(options?.clientSecret);
+
+        let clientId = "";
+        let clientSecret = "";
+        if (optId) {
+          clientId = optId;
+          clientSecret =
+            optSecret ||
+            (optId === ENV_GOOGLE_DESKTOP_CLIENT_ID ? ENV_GOOGLE_DESKTOP_CLIENT_SECRET : "");
+        } else if (savedCfg?.clientId) {
+          clientId = savedCfg.clientId;
+          clientSecret =
+            savedCfg.clientSecret ||
+            (clientId === ENV_GOOGLE_DESKTOP_CLIENT_ID ? ENV_GOOGLE_DESKTOP_CLIENT_SECRET : "");
+        } else {
+          clientId = ENV_GOOGLE_DESKTOP_CLIENT_ID;
+          clientSecret = ENV_GOOGLE_DESKTOP_CLIENT_SECRET;
+        }
 
         if (!clientId) {
           return {
@@ -983,9 +995,25 @@ function registerIpcHandlers(): void {
           accessToken: stored.accessToken,
         };
       } catch (err) {
+        const msg = err instanceof Error ? err.message : "Google sign-in failed.";
+        const savedCfg = getGoogleDesktopOAuthConfig();
+        if (
+          (msg.includes("deleted_client") || msg.includes("invalid_client")) &&
+          !options?.clientId?.trim() &&
+          savedCfg?.clientId &&
+          ENV_GOOGLE_DESKTOP_CLIENT_ID &&
+          savedCfg.clientId !== ENV_GOOGLE_DESKTOP_CLIENT_ID
+        ) {
+          clearGoogleDesktopOAuthConfig();
+          return {
+            ok: false,
+            error:
+              "Cleared outdated custom Desktop OAuth override. Click 'Sign in with Google' again to use the updated built-in OAuth client.",
+          };
+        }
         return {
           ok: false,
-          error: err instanceof Error ? err.message : "Google sign-in failed.",
+          error: msg,
         };
       }
     }
@@ -1052,7 +1080,7 @@ function registerIpcHandlers(): void {
 
   // In-app update check against GitHub Releases
   ipcMain.handle("app:check-updates", async () => {
-    const currentVersion = app.getVersion() || "2.2.0";
+    const currentVersion = app.getVersion() || "2.2.1";
     const parseSemver = (v: string) => {
       const match = v.trim().match(/(\d+)\.(\d+)\.(\d+)/);
       return match
@@ -1174,6 +1202,7 @@ if (!hasSingleLock) {
   });
 
   app.whenReady().then(() => {
+    syncBundledDesktopOAuthConfig(ENV_GOOGLE_DESKTOP_CLIENT_ID);
     registerIpcHandlers();
     createMainWindow();
     createSystemTray();

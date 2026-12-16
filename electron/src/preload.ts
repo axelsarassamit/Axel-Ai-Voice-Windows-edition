@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer } from "electron";
 const bridge = {
   isDesktop: true as const,
   platform: process.platform,
-  appVersion: "2.2.0",
+  appVersion: "2.2.1",
 
   // Window chrome controls
   minimizeWindow: () => ipcRenderer.invoke("window:minimize"),
