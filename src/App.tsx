@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { CloudUpload, Home, PenLine, Settings, Sparkles, Zap } from "lucide-react";
 import {
+  getLastDriveSyncAt,
   loadCustomVoices,
   loadLearnedSamplesMap,
   loadSettings,
   replaceLocalStateFromDrive,
+  setLastDriveSyncAt,
   type AppSettings,
 } from "./lib/storage";
 import {
@@ -23,6 +25,7 @@ import {
   DriveAuthError,
   fetchDriveGeminiSkill,
   fetchDriveSyncState,
+  mergeRemoteWithLocal,
   saveDriveGeminiSkill,
   saveDriveSyncBundle,
   type DriveSkillSyncState,
@@ -73,6 +76,7 @@ export function App() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [desktopBridgeDone, setDesktopBridgeDone] = useState(false);
+  const [androidBridgeUrl, setAndroidBridgeUrl] = useState<string | null>(null);
 
   const desktopBridgeParams = React.useMemo(() => {
     if (desktopMode || typeof window === "undefined") return null;
@@ -83,6 +87,15 @@ export function App() {
       return null;
     }
     return { port, state };
+  }, [desktopMode]);
+
+  const androidBridgeParams = React.useMemo(() => {
+    if (desktopMode || typeof window === "undefined") return null;
+    const params = new URLSearchParams(window.location.search);
+    const active = params.get("androidBridge") === "1";
+    const state = params.get("bridgeState") || "";
+    if (!active || state.length < 12) return null;
+    return { state };
   }, [desktopMode]);
 
   // Desktop global hotkey, right-click context menu & Quick Rewrite Overlay state
@@ -279,7 +292,7 @@ export function App() {
             skillState.skillMarkdown &&
             skillTime > settingsTime + 5000
           ) {
-            const merged = applyParsedSkillMarkdown(
+            const parsedSkill = applyParsedSkillMarkdown(
               skillState.skillMarkdown,
               "newer Drive SKILL.md",
               {
@@ -287,32 +300,66 @@ export function App() {
                 baseVoices: state.bundle.customVoices,
                 baseLearned: state.bundle.learnedSamples,
                 markDirty: true,
-                silentToast,
+                silentToast: true,
               }
             );
-            if (merged) {
-              void syncLocalDesktopSkill(
-                merged.settings,
-                merged.customVoices,
-                merged.learnedSamples
-              );
-            }
-          } else {
+            const merged = mergeRemoteWithLocal({
+              remoteSettings: parsedSkill?.settings || state.bundle.settings,
+              remoteVoices: parsedSkill?.customVoices || state.bundle.customVoices,
+              remoteLearned:
+                parsedSkill?.learnedSamples || state.bundle.learnedSamples,
+              localSettings: loadSettings(),
+              localVoices: loadCustomVoices(),
+              localLearned: loadLearnedSamplesMap(),
+              lastSyncedAt: getLastDriveSyncAt(),
+            });
             replaceLocalStateFromDrive(
-              state.bundle.settings,
-              state.bundle.customVoices,
-              state.bundle.learnedSamples
+              merged.settings,
+              merged.customVoices,
+              merged.learnedSamples
             );
-            setSettings(state.bundle.settings);
-            setCustomVoices(state.bundle.customVoices);
-            setHasUnsyncedChanges(false);
+            setSettings(merged.settings);
+            setCustomVoices(merged.customVoices);
+            setHasUnsyncedChanges(true);
+            setLastDriveSyncAt(new Date().toISOString());
             void syncLocalDesktopSkill(
-              state.bundle.settings,
-              state.bundle.customVoices,
-              state.bundle.learnedSamples
+              merged.settings,
+              merged.customVoices,
+              merged.learnedSamples
             );
             if (!silentToast) {
-              notify("Loaded settings, voices & match-my-writing-style from Google Drive");
+              notify("Merged newer Drive SKILL.md with local voices");
+            }
+          } else {
+            const merged = mergeRemoteWithLocal({
+              remoteSettings: state.bundle.settings,
+              remoteVoices: state.bundle.customVoices,
+              remoteLearned: state.bundle.learnedSamples,
+              localSettings: loadSettings(),
+              localVoices: loadCustomVoices(),
+              localLearned: loadLearnedSamplesMap(),
+              lastSyncedAt: getLastDriveSyncAt(),
+            });
+            replaceLocalStateFromDrive(
+              merged.settings,
+              merged.customVoices,
+              merged.learnedSamples
+            );
+            setSettings(merged.settings);
+            setCustomVoices(merged.customVoices);
+            setHasUnsyncedChanges(merged.hasLocalNewerAdditions);
+            setLastDriveSyncAt(new Date().toISOString());
+            void syncLocalDesktopSkill(
+              merged.settings,
+              merged.customVoices,
+              merged.learnedSamples
+            );
+            if (!silentToast) {
+              notify(
+                merged.hasLocalNewerAdditions
+                  ? "Merged Google Drive & newer local voices (Save to Drive to push local additions)"
+                  : "Loaded settings, voices & match-my-writing-style from Google Drive"
+              );
             }
           }
         } else if (skillState?.exists && skillState.skillMarkdown) {
@@ -322,6 +369,7 @@ export function App() {
             { markDirty: false, silentToast }
           );
           if (imported) {
+            setLastDriveSyncAt(new Date().toISOString());
             void syncLocalDesktopSkill(
               imported.settings,
               imported.customVoices,
@@ -469,6 +517,25 @@ export function App() {
     [desktopBridgeParams, notify]
   );
 
+  const forwardTokenToAndroidBridge = useCallback(
+    (accessToken: string, email: string) => {
+      if (!androidBridgeParams) return;
+      const deepLink = `axel-writer://auth-bridge#state=${encodeURIComponent(
+        androidBridgeParams.state
+      )}&accessToken=${encodeURIComponent(
+        accessToken
+      )}&email=${encodeURIComponent(email)}`;
+      setAndroidBridgeUrl(deepLink);
+      notify("Handing Google Drive session to Axel AI Writer for Android…");
+      try {
+        window.location.assign(deepLink);
+      } catch {
+        // Fallback link button remains rendered on screen
+      }
+    },
+    [androidBridgeParams, notify]
+  );
+
   // Dual-mode Auth bootstrap: Electron DPAPI Loopback OAuth vs Web Firebase Auth
   useEffect(() => {
     if (desktop) {
@@ -506,6 +573,9 @@ export function App() {
         if (desktopBridgeParams) {
           void forwardTokenToDesktopBridge(accessToken, email);
         }
+        if (androidBridgeParams) {
+          forwardTokenToAndroidBridge(accessToken, email);
+        }
       },
       () => {
         setUserEmail(null);
@@ -519,7 +589,9 @@ export function App() {
     desktop,
     pullFromGoogleDrive,
     desktopBridgeParams,
+    androidBridgeParams,
     forwardTokenToDesktopBridge,
+    forwardTokenToAndroidBridge,
   ]);
 
   const handleLogin = async () => {
@@ -547,6 +619,9 @@ export function App() {
       setNeedsAuth(false);
       if (desktopBridgeParams) {
         await forwardTokenToDesktopBridge(result.accessToken, email);
+      }
+      if (androidBridgeParams) {
+        forwardTokenToAndroidBridge(result.accessToken, email);
       }
       await pullFromGoogleDrive(result.accessToken, true);
     } catch {
@@ -695,6 +770,7 @@ export function App() {
       );
 
       setHasUnsyncedChanges(false);
+      setLastDriveSyncAt(saved.modifiedTime || new Date().toISOString());
       notify(
         desktop
           ? "Synced Drive settings & match-my-writing-style (Drive + Windows)"
@@ -799,6 +875,8 @@ export function App() {
             notice={authNotice}
             desktopBridgeActive={Boolean(desktopBridgeParams)}
             desktopBridgeDone={desktopBridgeDone}
+            androidBridgeActive={Boolean(androidBridgeParams)}
+            androidBridgeUrl={androidBridgeUrl}
           />
         </div>
         <OfflineIndicator />
@@ -922,6 +1000,25 @@ export function App() {
 
       {/* Main Content Container */}
       <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-6 pb-14">
+        {androidBridgeUrl ? (
+          <div className="mb-4 rounded-[16px] bg-[#3DDC97]/15 border border-[#3DDC97]/50 p-4 flex items-center justify-between gap-3 flex-wrap">
+            <div className="text-xs text-[#F5F8FC]">
+              <div className="font-bold text-[#3DDC97]">
+                Google Drive &amp; Gmail session ready for Axel AI Writer Android
+              </div>
+              <div className="text-[#A5B8D0] mt-0.5">
+                Tap &quot;Return to Android App&quot; if Chrome did not redirect automatically.
+              </div>
+            </div>
+            <a
+              href={androidBridgeUrl}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold bg-[#3DDC97] text-[#08131A]"
+            >
+              Return to Android App
+            </a>
+          </div>
+        ) : null}
+
         {activeTab === "home" ? (
           <HomeView
             settings={settings}

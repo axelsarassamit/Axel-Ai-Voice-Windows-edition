@@ -1,7 +1,10 @@
 name: Windows Installer & Microsoft Store Release
 
 on:
+  pull_request:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -17,11 +20,56 @@ on:
           - store
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  validate:
+    name: Validate Web Studio & Electron Typecheck
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install web studio dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check web studio
+        run: npm run lint
+
+      - name: Build Studio UI bundle for Electron
+        env:
+          ELECTRON_BUILD: "1"
+        run: npm run build
+
+      - name: Install Electron desktop dependencies
+        working-directory: electron
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check Electron main & preload
+        working-directory: electron
+        run: npm run typecheck
+
+      - name: Build Electron main & preload bundles
+        working-directory: electron
+        run: npm run build:main
+
   build-windows:
+    name: Build & Publish Windows Release
+    if: github.event_name != 'pull_request'
+    needs: validate
     runs-on: windows-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -78,6 +126,12 @@ jobs:
         run: |
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $tag = $env:GITHUB_REF -replace "^refs/tags/", ""
+            echo "tag=$tag" >> $env:GITHUB_OUTPUT
+            echo "prerelease=false" >> $env:GITHUB_OUTPUT
+            echo "title=Axel AI Writer $tag" >> $env:GITHUB_OUTPUT
+          } elseif ($env:GITHUB_REF -eq "refs/heads/main") {
+            $pkgVer = (Get-Content package.json -Raw | ConvertFrom-Json).version
+            $tag = "v$pkgVer"
             echo "tag=$tag" >> $env:GITHUB_OUTPUT
             echo "prerelease=false" >> $env:GITHUB_OUTPUT
             echo "title=Axel AI Writer $tag" >> $env:GITHUB_OUTPUT

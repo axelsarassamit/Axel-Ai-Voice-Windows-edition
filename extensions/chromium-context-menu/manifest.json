@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Axel AI Writer — Right-Click Rewrite",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Adds Axel AI Writer rewrite options to the right-click menu on any selected text across Chrome, Edge, and Brave, opening the Axel AI Writer Windows desktop app instantly.",
   "permissions": ["contextMenus", "activeTab", "scripting"],
   "background": {

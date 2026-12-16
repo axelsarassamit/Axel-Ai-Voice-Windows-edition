@@ -74,6 +74,8 @@ export function SignedOutConnect({
   notice,
   desktopBridgeActive = false,
   desktopBridgeDone = false,
+  androidBridgeActive = false,
+  androidBridgeUrl = null,
 }: {
   onSignIn: () => void;
   onSignInViaStudioBridge?: () => void;
@@ -82,6 +84,8 @@ export function SignedOutConnect({
   notice: string | null;
   desktopBridgeActive?: boolean;
   desktopBridgeDone?: boolean;
+  androidBridgeActive?: boolean;
+  androidBridgeUrl?: string | null;
 }) {
   const desktop = getDesktopBridge();
   const [vault, setVault] = useState<DesktopVaultStatus | null>(null);
@@ -174,6 +178,39 @@ export function SignedOutConnect({
                       ? "Google Drive & Gmail access has been sent securely to your Windows desktop app. You can close this browser tab."
                       : "Sign in with Google below and this page will automatically hand your session to the Windows desktop app on localhost."}
                   </p>
+                </div>
+              </div>
+            ) : null}
+
+            {androidBridgeActive ? (
+              <div
+                className={`rounded-[14px] p-3.5 text-xs border flex items-start gap-2.5 ${
+                  androidBridgeUrl
+                    ? "bg-[#3DDC97]/15 border-[#3DDC97]/50 text-[#3DDC97]"
+                    : "bg-[#5CDCE2]/15 border-[#5CDCE2]/50 text-[#5CDCE2]"
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-2">
+                  <div className="font-bold">
+                    {androidBridgeUrl
+                      ? "Connected! Return to Axel AI Writer on Android"
+                      : "Connecting your Axel AI Writer Android App"}
+                  </div>
+                  <p className="text-[#A5B8D0]">
+                    {androidBridgeUrl
+                      ? "Tap the button below if Android did not open automatically."
+                      : "Sign in with Google below and this page will hand your Google Drive & Gmail session back to the Android app."}
+                  </p>
+                  {androidBridgeUrl ? (
+                    <a
+                      href={androidBridgeUrl}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold bg-[#3DDC97] text-[#08131A]"
+                    >
+                      Open Axel AI Writer on Android
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  ) : null}
                 </div>
               </div>
             ) : null}

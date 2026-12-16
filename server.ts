@@ -18,8 +18,26 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === "production";
 
-const VALID_MODELS = new Set(["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
-const DEFAULT_MODEL = "gemini-4-hydrogen";
+const VALID_MODELS = new Set([
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.7-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.1-pro-preview",
+  "gemini-3-flash-preview",
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.5-pro",
+]);
+const STUDIO_FALLBACK_ORDER = [
+  "gemini-4-hydrogen",
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-2.5-pro",
+];
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -39,10 +57,11 @@ function getGeminiClient(): GoogleGenAI {
 }
 
 function resolveModelCandidates(requested?: string): string[] {
-  if (requested && requested !== "auto" && VALID_MODELS.has(requested)) {
-    return [requested];
+  const clean = (requested || "").trim();
+  if (clean && clean !== "auto" && (VALID_MODELS.has(clean) || /^gemini-[a-z0-9.-]+$/i.test(clean))) {
+    return [clean, ...STUDIO_FALLBACK_ORDER.filter((m) => m !== clean)];
   }
-  return ["gemini-4-hydrogen", "gemini-3.5-flash-lite"];
+  return [...STUDIO_FALLBACK_ORDER];
 }
 
 function buildSystemInstruction(params: {
@@ -170,7 +189,7 @@ function buildSystemInstruction(params: {
     "Preserve names, numbers, facts, links, meaning and intent. Never invent details.",
     "The selected Profile controls tone and overrides any conflicting generic style preference, but it must not change facts or intent.",
     `Action: ${actionInstruction}`,
-    "Short sentences are a style preference, not an instruction to produce a short response. Do not omit details to satisfy a voice or profile. Only the Make shorter action or an explicit additional instruction requests brevity. For Answer, fully address the message without inventing facts about the user.",
+    "Never stop mid-thought or summarize away the second half of a long input. Short sentences are a style preference, not an instruction to produce a short or incomplete response. Cover the full input from start to finish unless Make shorter is selected. For Answer, fully address the message without inventing facts about the user.",
     `Voice: ${voiceInstruction}`,
     profileInstruction,
   ];
@@ -282,8 +301,21 @@ async function startServer() {
           });
 
           let accumulated = "";
+          let incomplete = false;
+          const usage = { promptTokens: 0, outputTokens: 0, thinkingTokens: 0 };
           for await (const chunk of stream) {
             if (clientAborted) break;
+            if (chunk.candidates?.[0]?.finishReason === "MAX_TOKENS") {
+              incomplete = true;
+            }
+            if (chunk.usageMetadata) {
+              usage.promptTokens =
+                chunk.usageMetadata.promptTokenCount ?? usage.promptTokens;
+              usage.outputTokens =
+                chunk.usageMetadata.candidatesTokenCount ?? usage.outputTokens;
+              usage.thinkingTokens =
+                chunk.usageMetadata.thoughtsTokenCount ?? usage.thinkingTokens;
+            }
             const delta = chunk.text || "";
             if (delta) {
               accumulated += delta;
@@ -301,7 +333,7 @@ async function startServer() {
             throw new Error("Gemini returned no text.");
           }
 
-          sendEvent({ type: "done", text: finalText, model });
+          sendEvent({ type: "done", text: finalText, model, incomplete, usage });
           res.end();
           return;
         } catch (err) {

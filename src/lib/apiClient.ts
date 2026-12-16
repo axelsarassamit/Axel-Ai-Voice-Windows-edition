@@ -28,6 +28,12 @@ export interface StreamWriterParams {
 export interface StreamWriterResult {
   text: string;
   model: string;
+  incomplete?: boolean;
+  usage?: {
+    promptTokens: number;
+    outputTokens: number;
+    thinkingTokens: number;
+  };
 }
 
 export async function streamWriter(
@@ -70,7 +76,12 @@ export async function streamWriter(
           cleanup();
           const finalText = (evt.text || latestText).trim();
           if (finalText) params.onPartialText(finalText);
-          resolve({ text: finalText, model: evt.model || params.model });
+          resolve({
+            text: finalText,
+            model: evt.model || params.model,
+            incomplete: evt.incomplete,
+            usage: evt.usage,
+          });
         } else if (evt.type === "error") {
           settled = true;
           cleanup();
@@ -130,6 +141,8 @@ export async function streamWriter(
   let buffer = "";
   let finalText = "";
   let finalModel = params.model;
+  let finalIncomplete = false;
+  let finalUsage: StreamWriterResult["usage"];
 
   while (true) {
     const { done, value } = await reader.read();
@@ -148,7 +161,14 @@ export async function streamWriter(
       const payloadRaw = dataLines.join("\n");
       if (!payloadRaw || payloadRaw === "[DONE]") continue;
 
-      let evt: { type?: string; text?: string; model?: string; error?: string };
+      let evt: {
+        type?: string;
+        text?: string;
+        model?: string;
+        incomplete?: boolean;
+        usage?: StreamWriterResult["usage"];
+        error?: string;
+      };
       try {
         evt = JSON.parse(payloadRaw);
       } catch {
@@ -161,6 +181,8 @@ export async function streamWriter(
       } else if (evt.type === "done") {
         finalText = evt.text || finalText;
         finalModel = evt.model || finalModel;
+        finalIncomplete = Boolean(evt.incomplete);
+        finalUsage = evt.usage;
         if (finalText) params.onPartialText(finalText);
       } else if (evt.type === "error") {
         throw new Error(evt.error || "Gemini generation failed.");
@@ -172,7 +194,12 @@ export async function streamWriter(
     throw new Error("Gemini returned no text.");
   }
 
-  return { text: finalText.trim(), model: finalModel };
+  return {
+    text: finalText.trim(),
+    model: finalModel,
+    incomplete: finalIncomplete,
+    usage: finalUsage,
+  };
 }
 
 export interface TrainVoiceParams {

@@ -15,6 +15,7 @@ import {
   ACTION_OPTIONS,
   buildAllVoiceOptions,
   PROFILE_OPTIONS,
+  recordDailyUsage,
   type AppSettings,
 } from "../lib/storage";
 import type { VoicePack } from "../lib/voicePack";
@@ -59,6 +60,7 @@ export function QuickRewriteOverlay({
   const [outputText, setOutputText] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [incompleteWarning, setIncompleteWarning] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -84,13 +86,14 @@ export function QuickRewriteOverlay({
 
     setIsStreaming(true);
     setError(null);
+    setIncompleteWarning(false);
     setOutputText("");
     setCopied(false);
 
     try {
       const customVoicePack =
         customVoices.find((v) => v.id === activeVoice) || null;
-      await streamWriter({
+      const result = await streamWriter({
         text: trimmed,
         action: activeAction,
         voice: activeVoice,
@@ -102,6 +105,14 @@ export function QuickRewriteOverlay({
         signal: controller.signal,
         onPartialText: (partial) => setOutputText(partial),
       });
+      recordDailyUsage({
+        inputChars: trimmed.length,
+        outputChars: result.text.length,
+        promptTokens: result.usage?.promptTokens,
+        outputTokens: result.usage?.outputTokens,
+        thinkingTokens: result.usage?.thinkingTokens,
+      });
+      setIncompleteWarning(Boolean(result.incomplete));
     } catch (err) {
       if (!controller.signal.aborted) {
         setError(
@@ -347,6 +358,11 @@ export function QuickRewriteOverlay({
                   : "Click an action above or press Ctrl+Enter to stream a rewrite immediately."}
               </div>
             )}
+            {incompleteWarning ? (
+              <div className="mt-2 rounded-[8px] bg-[#FFB547]/15 border border-[#FFB547]/45 px-2.5 py-1.5 text-[11px] text-[#FFB547]">
+                Output hit the model token limit and may be incomplete. Consider Make shorter or opening in Studio.
+              </div>
+            ) : null}
           </div>
 
           {/* Footer Actions */}

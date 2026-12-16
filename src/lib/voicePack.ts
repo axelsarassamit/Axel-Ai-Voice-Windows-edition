@@ -185,8 +185,8 @@ export function voicePackToSystemInstruction(pack: VoicePack): string {
     lines.push(
       "Style-only writing samples (imitate rhythm, vocabulary, and structure ONLY; never copy facts from these samples):"
     );
-    pack.fewShotSamples.slice(0, 3).forEach((sample, idx) => {
-      lines.push(`[Sample ${idx + 1}] ${sample.trim().slice(0, 500)}`);
+    pack.fewShotSamples.slice(0, 4).forEach((sample, idx) => {
+      lines.push(`[Sample ${idx + 1}] ${sample.trim().slice(0, 600)}`);
     });
   }
   return lines.join("\n").trim();

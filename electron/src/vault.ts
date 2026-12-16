@@ -22,11 +22,15 @@ interface EncryptedVaultFile {
   geminiKeyEnc?: string;
   geminiVerifiedModel?: string | null;
   geminiLastCheckedAt?: string | null;
+  discoveredModels?: string[];
+  unavailableModels?: Record<string, number>;
+  lastWorkingModel?: string | null;
   googleTokensEnc?: string;
   googleDesktopOAuthEnc?: string;
 }
 
 const DEFAULT_HOTKEY = "CommandOrControl+Shift+Space";
+export const MODEL_404_TTL_MS = 24 * 60 * 60 * 1000;
 
 function getVaultPath(): string {
   return path.join(app.getPath("userData"), "vault.dpapi.json");
@@ -36,6 +40,15 @@ function readVaultRaw(): EncryptedVaultFile {
   try {
     const raw = fs.readFileSync(getVaultPath(), "utf-8");
     const parsed = JSON.parse(raw) as Partial<EncryptedVaultFile>;
+    const unavailableModels: Record<string, number> = {};
+    const now = Date.now();
+    if (parsed.unavailableModels && typeof parsed.unavailableModels === "object") {
+      for (const [k, ts] of Object.entries(parsed.unavailableModels)) {
+        if (typeof ts === "number" && Number.isFinite(ts) && now - ts < MODEL_404_TTL_MS) {
+          unavailableModels[k] = ts;
+        }
+      }
+    }
     return {
       version: 1,
       hotkey:
@@ -45,11 +58,22 @@ function readVaultRaw(): EncryptedVaultFile {
       geminiKeyEnc: parsed.geminiKeyEnc,
       geminiVerifiedModel: parsed.geminiVerifiedModel || null,
       geminiLastCheckedAt: parsed.geminiLastCheckedAt || null,
+      discoveredModels: Array.isArray(parsed.discoveredModels)
+        ? parsed.discoveredModels.filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+        : [],
+      unavailableModels,
+      lastWorkingModel: typeof parsed.lastWorkingModel === "string" ? parsed.lastWorkingModel : null,
       googleTokensEnc: parsed.googleTokensEnc,
       googleDesktopOAuthEnc: parsed.googleDesktopOAuthEnc,
     };
   } catch {
-    return { version: 1, hotkey: DEFAULT_HOTKEY };
+    return {
+      version: 1,
+      hotkey: DEFAULT_HOTKEY,
+      discoveredModels: [],
+      unavailableModels: {},
+      lastWorkingModel: null,
+    };
   }
 }
 
@@ -112,6 +136,9 @@ export function saveGeminiApiKey(apiKey: string): void {
   vault.geminiKeyEnc = encryptSecret(clean);
   vault.geminiVerifiedModel = null;
   vault.geminiLastCheckedAt = null;
+  vault.discoveredModels = [];
+  vault.unavailableModels = {};
+  vault.lastWorkingModel = null;
   writeVaultRaw(vault);
 }
 
@@ -119,6 +146,55 @@ export function recordGeminiVerification(model: string): void {
   const vault = readVaultRaw();
   vault.geminiVerifiedModel = model;
   vault.geminiLastCheckedAt = new Date().toISOString();
+  vault.lastWorkingModel = model;
+  if (vault.unavailableModels?.[model]) {
+    delete vault.unavailableModels[model];
+  }
+  writeVaultRaw(vault);
+}
+
+export function getModelCacheState(): {
+  discoveredModels: string[];
+  unavailableModels: Record<string, number>;
+  lastWorkingModel: string | null;
+} {
+  const vault = readVaultRaw();
+  return {
+    discoveredModels: vault.discoveredModels || [],
+    unavailableModels: vault.unavailableModels || {},
+    lastWorkingModel: vault.lastWorkingModel || null,
+  };
+}
+
+export function recordDiscoveredModels(models: string[]): void {
+  const vault = readVaultRaw();
+  vault.discoveredModels = Array.from(
+    new Set(models.map((m) => m.trim()).filter(Boolean))
+  );
+  writeVaultRaw(vault);
+}
+
+export function markModelUnavailable(model: string): void {
+  const clean = model.trim();
+  if (!clean) return;
+  const vault = readVaultRaw();
+  const map = { ...(vault.unavailableModels || {}) };
+  map[clean] = Date.now();
+  vault.unavailableModels = map;
+  if (vault.lastWorkingModel === clean) {
+    vault.lastWorkingModel = null;
+  }
+  writeVaultRaw(vault);
+}
+
+export function recordLastWorkingModel(model: string): void {
+  const clean = model.trim();
+  if (!clean) return;
+  const vault = readVaultRaw();
+  vault.lastWorkingModel = clean;
+  if (vault.unavailableModels?.[clean]) {
+    delete vault.unavailableModels[clean];
+  }
   writeVaultRaw(vault);
 }
 
@@ -127,6 +203,9 @@ export function clearGeminiApiKey(): void {
   delete vault.geminiKeyEnc;
   vault.geminiVerifiedModel = null;
   vault.geminiLastCheckedAt = null;
+  vault.discoveredModels = [];
+  vault.unavailableModels = {};
+  vault.lastWorkingModel = null;
   writeVaultRaw(vault);
 }
 
@@ -201,7 +280,10 @@ export function clearGoogleTokens(): void {
   writeVaultRaw(vault);
 }
 
-export function getVaultPublicStatus(envDesktopClientId?: string) {
+export function getVaultPublicStatus(
+  envDesktopClientId?: string,
+  envDesktopClientSecret?: string
+) {
   const vault = readVaultRaw();
   const key = decryptSecret(vault.geminiKeyEnc);
   const google = getGoogleTokens();
@@ -214,10 +296,13 @@ export function getVaultPublicStatus(envDesktopClientId?: string) {
     geminiKeyPreview: maskApiKey(key),
     geminiVerifiedModel: vault.geminiVerifiedModel || null,
     geminiLastCheckedAt: vault.geminiLastCheckedAt || null,
+    discoveredModels: vault.discoveredModels || [],
     googleConnected: Boolean(google?.accessToken),
     googleUserEmail: google?.email || null,
     googleClientIdConfigured: Boolean(activeClientId),
     googleDesktopClientIdPreview: maskApiKey(activeClientId),
-    hasGoogleDesktopSecret: Boolean(oauthCfg?.clientSecret),
+    hasGoogleDesktopSecret: Boolean(
+      oauthCfg?.clientSecret || envDesktopClientSecret
+    ),
   };
 }

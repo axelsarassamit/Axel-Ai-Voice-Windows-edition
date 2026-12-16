@@ -1,8 +1,7 @@
 import { DEFAULT_VOICE_RULES } from "./defaultVoiceRules";
 import {
   AUTO_MODEL,
-  IMAGE_MODEL_OPTIONS,
-  TEXT_MODEL_OPTIONS,
+  isValidModelId,
   type AppSettings,
 } from "./storage";
 import { AXEL_VOICE_ID, parseVoicePackJson, type VoicePack } from "./voicePack";
@@ -14,7 +13,7 @@ export const DRIVE_SETTINGS_FILENAME = "axel-ai-writer-settings.json";
 export interface DriveSyncBundle {
   schema: string;
   updatedAt: string;
-  updatedBy: "windows-web" | "android" | string;
+  updatedBy: "windows-web" | "windows-desktop" | "android" | string;
   settings: AppSettings;
   customVoices: VoicePack[];
   learnedSamples: Record<string, string[]>;
@@ -117,13 +116,11 @@ export function normalizeDriveBundle(raw: unknown): DriveSyncBundle {
     obj.settings && typeof obj.settings === "object" ? obj.settings : {}
   ) as Partial<AppSettings>;
 
-  const validTextModel = TEXT_MODEL_OPTIONS.some((m) => m.id === rawSettings.textModel)
-    ? (rawSettings.textModel as string)
+  const validTextModel = isValidModelId(rawSettings.textModel)
+    ? rawSettings.textModel.trim()
     : AUTO_MODEL;
-  const validImageModel = IMAGE_MODEL_OPTIONS.some(
-    (m) => m.id === rawSettings.screenshotModel
-  )
-    ? (rawSettings.screenshotModel as string)
+  const validImageModel = isValidModelId(rawSettings.screenshotModel)
+    ? rawSettings.screenshotModel.trim()
     : AUTO_MODEL;
 
   const settings: AppSettings = {
@@ -142,6 +139,10 @@ export function normalizeDriveBundle(raw: unknown): DriveSyncBundle {
       typeof rawSettings.axelStyle === "string" && rawSettings.axelStyle.trim()
         ? rawSettings.axelStyle
         : DEFAULT_VOICE_RULES,
+    autoGenerateOnSelection:
+      typeof rawSettings.autoGenerateOnSelection === "boolean"
+        ? rawSettings.autoGenerateOnSelection
+        : true,
   };
 
   const customVoices: VoicePack[] = Array.isArray(obj.customVoices)
@@ -180,6 +181,121 @@ export function normalizeDriveBundle(raw: unknown): DriveSyncBundle {
     settings,
     customVoices,
     learnedSamples,
+  };
+}
+
+function parseTimestampMs(iso?: string | null): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+export function mergeRemoteWithLocal(params: {
+  remoteSettings: AppSettings;
+  remoteVoices: VoicePack[];
+  remoteLearned: Record<string, string[]>;
+  localSettings: AppSettings;
+  localVoices: VoicePack[];
+  localLearned: Record<string, string[]>;
+  lastSyncedAt: string | null;
+}): {
+  settings: AppSettings;
+  customVoices: VoicePack[];
+  learnedSamples: Record<string, string[]>;
+  hasLocalNewerAdditions: boolean;
+} {
+  const {
+    remoteSettings,
+    remoteVoices,
+    remoteLearned,
+    localSettings,
+    localVoices,
+    localLearned,
+    lastSyncedAt,
+  } = params;
+
+  const lastSyncMs = parseTimestampMs(lastSyncedAt);
+  let hasLocalNewerAdditions = false;
+
+  const remoteById = new Map<string, VoicePack>();
+  for (const rv of remoteVoices) {
+    remoteById.set(rv.id, rv);
+  }
+
+  const mergedVoices: VoicePack[] = [];
+  const handledIds = new Set<string>();
+
+  for (const lv of localVoices) {
+    handledIds.add(lv.id);
+    const rv = remoteById.get(lv.id);
+    if (rv) {
+      const localMs = parseTimestampMs(lv.updatedAt);
+      const remoteMs = parseTimestampMs(rv.updatedAt);
+      if (localMs > remoteMs) {
+        mergedVoices.push(lv);
+        hasLocalNewerAdditions = true;
+      } else {
+        mergedVoices.push(rv);
+      }
+    } else {
+      const localMs = parseTimestampMs(lv.updatedAt);
+      // Preserve offline/new local voices if never synced before or created/updated after lastSyncedAt
+      if (!lastSyncedAt || localMs > lastSyncMs) {
+        mergedVoices.push(lv);
+        hasLocalNewerAdditions = true;
+      }
+    }
+  }
+
+  for (const rv of remoteVoices) {
+    if (!handledIds.has(rv.id)) {
+      mergedVoices.push(rv);
+    }
+  }
+
+  mergedVoices.sort(
+    (a, b) => parseTimestampMs(b.updatedAt) - parseTimestampMs(a.updatedAt)
+  );
+
+  const mergedLearned: Record<string, string[]> = {};
+  const allVoiceIds = new Set<string>([
+    ...Object.keys(remoteLearned),
+    ...Object.keys(localLearned),
+  ]);
+  for (const vid of allVoiceIds) {
+    const rList = remoteLearned[vid] || [];
+    const lList = localLearned[vid] || [];
+    const combined = Array.from(new Set([...rList, ...lList])).slice(0, 8);
+    if (combined.length > 0) {
+      mergedLearned[vid] = combined;
+      if (
+        combined.length > rList.length ||
+        lList.some((s) => !rList.includes(s))
+      ) {
+        hasLocalNewerAdditions = true;
+      }
+    }
+  }
+
+  const settings: AppSettings = {
+    ...remoteSettings,
+    textModel: isValidModelId(remoteSettings.textModel)
+      ? remoteSettings.textModel
+      : localSettings.textModel,
+    screenshotModel: isValidModelId(remoteSettings.screenshotModel)
+      ? remoteSettings.screenshotModel
+      : localSettings.screenshotModel,
+    autoGenerateOnSelection:
+      typeof remoteSettings.autoGenerateOnSelection === "boolean"
+        ? remoteSettings.autoGenerateOnSelection
+        : localSettings.autoGenerateOnSelection ?? true,
+  };
+
+  return {
+    settings,
+    customVoices: mergedVoices,
+    learnedSamples: mergedLearned,
+    hasLocalNewerAdditions,
   };
 }
 

@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer } from "electron";
 const bridge = {
   isDesktop: true as const,
   platform: process.platform,
-  appVersion: "2.1.0",
+  appVersion: "2.2.0",
 
   // Window chrome controls
   minimizeWindow: () => ipcRenderer.invoke("window:minimize"),
@@ -114,6 +114,12 @@ const bridge = {
       type: "chunk" | "done" | "error";
       text?: string;
       model?: string;
+      incomplete?: boolean;
+      usage?: {
+        promptTokens: number;
+        outputTokens: number;
+        thinkingTokens: number;
+      };
       error?: string;
     }) => void
   ) => {
@@ -124,6 +130,12 @@ const bridge = {
         type: "chunk" | "done" | "error";
         text?: string;
         model?: string;
+        incomplete?: boolean;
+        usage?: {
+          promptTokens: number;
+          outputTokens: number;
+          thinkingTokens: number;
+        };
         error?: string;
       }
     ) => cb(payload);
@@ -145,8 +157,9 @@ const bridge = {
   getGoogleAccessToken: () => ipcRenderer.invoke("google:get-token"),
   signOutGoogleLoopback: () => ipcRenderer.invoke("google:sign-out"),
 
-  // Local licensing docs
+  // Local licensing docs & in-app update check
   getLicensingDocs: () => ipcRenderer.invoke("app:licensing"),
+  checkForUpdates: () => ipcRenderer.invoke("app:check-updates"),
 };
 
 contextBridge.exposeInMainWorld("axelDesktop", bridge);

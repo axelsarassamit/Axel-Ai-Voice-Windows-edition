@@ -18,8 +18,10 @@ import {
 import {
   getDesktopBridge,
   type DesktopShellContextStatus,
+  type DesktopUpdateCheckResult,
   type DesktopVaultStatus,
 } from "../lib/desktopBridge";
+import { APP_VERSION } from "../lib/storage";
 
 function formatKeyEventToAccelerator(e: KeyboardEvent): string | null {
   const ignored = new Set(["Control", "Shift", "Alt", "Meta"]);
@@ -61,6 +63,9 @@ export function DesktopConnectionCard({
   const [geminiInput, setGeminiInput] = useState("");
   const [savingKey, setSavingKey] = useState(false);
   const [testingKey, setTestingKey] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateResult, setUpdateResult] =
+    useState<DesktopUpdateCheckResult | null>(null);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     message: string;
@@ -297,6 +302,23 @@ export function DesktopConnectionCard({
     }
   };
 
+  const handleCheckUpdates = async () => {
+    setCheckingUpdates(true);
+    try {
+      const res = await desktop.checkForUpdates();
+      setUpdateResult(res);
+      if (res.hasUpdate && res.latestVersion) {
+        onNotify(`Update available: Axel AI Writer v${res.latestVersion}`);
+      } else if (res.privateRepoNotice) {
+        onNotify("Checked releases (private repository mode)");
+      } else if (res.ok) {
+        onNotify(`Up to date on v${res.currentVersion || APP_VERSION}`);
+      }
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Personal Gemini Connection Hub (Desktop Only) */}
@@ -512,7 +534,61 @@ export function DesktopConnectionCard({
             <Sparkles className="w-3.5 h-3.5 text-[#5CDCE2]" />
             Test Overlay
           </button>
+
+          <button
+            type="button"
+            disabled={checkingUpdates}
+            onClick={() => void handleCheckUpdates()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[11px] text-xs font-semibold bg-[#152136] text-[#F5F8FC] border border-[#22334D] hover:border-[#5CDCE2]/60 disabled:opacity-50 cursor-pointer"
+          >
+            {checkingUpdates ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#5CDCE2]" />
+            ) : (
+              <Package className="w-3.5 h-3.5 text-[#3DDC97]" />
+            )}
+            Check for Windows Updates (v{APP_VERSION})
+          </button>
         </div>
+
+        {updateResult ? (
+          <div
+            className={`rounded-[10px] px-3 py-2 text-xs border ${
+              updateResult.hasUpdate
+                ? "bg-[#3DDC97]/15 border-[#3DDC97]/45 text-[#3DDC97]"
+                : updateResult.error
+                  ? "bg-[#FF6B7A]/15 border-[#FF6B7A]/45 text-[#FF6B7A]"
+                  : "bg-[#0B1220] border-[#22334D] text-[#A5B8D0]"
+            }`}
+          >
+            {updateResult.hasUpdate ? (
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span>
+                  New Windows build <strong>v{updateResult.latestVersion}</strong> is ready.
+                </span>
+                {updateResult.downloadUrl || updateResult.releaseUrl ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void desktop.openExternalUrl(
+                        updateResult.downloadUrl || updateResult.releaseUrl || ""
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#3DDC97] text-[#08131A] font-bold cursor-pointer"
+                  >
+                    Download v{updateResult.latestVersion}
+                    <ExternalLink className="w-3 h-3" />
+                  </button>
+                ) : null}
+              </div>
+            ) : updateResult.privateRepoNotice ? (
+              updateResult.privateRepoNotice
+            ) : updateResult.error ? (
+              updateResult.error
+            ) : (
+              `You are up to date on Axel AI Writer Desktop v${updateResult.currentVersion}.`
+            )}
+          </div>
+        ) : null}
 
         {hotkeyError ? (
           <div className="text-xs text-[#FF6B7A]">{hotkeyError}</div>

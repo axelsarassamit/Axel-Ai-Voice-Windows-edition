@@ -445,7 +445,8 @@ export async function getValidGoogleAccessToken(): Promise<{
   }
 
   const savedCfg = getGoogleDesktopOAuthConfig();
-  const effectiveSecret = stored.clientSecret || savedCfg?.clientSecret;
+  const envSecret = (process.env.GOOGLE_DESKTOP_CLIENT_SECRET || "").trim() || undefined;
+  const effectiveSecret = stored.clientSecret || savedCfg?.clientSecret || envSecret;
 
   try {
     const params = new URLSearchParams({

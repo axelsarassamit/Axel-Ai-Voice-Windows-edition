@@ -1,6 +1,6 @@
 {
   "name": "axel-ai-writer-desktop",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Standalone Windows Electron desktop application for Axel AI Writer with global rewrite hotkey, Windows DPAPI encrypted vault, direct Gemini execution, and Google Drive sync.",
   "private": true,
   "main": "dist-electron/main.cjs",
