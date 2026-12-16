@@ -43,6 +43,7 @@ import {
   startSkillWatchers,
   stopSkillWatchers,
   writeLocalSkillFiles,
+  type LocalSkillSyncConfig,
 } from "./skillSync";
 
 const PROTOCOL_SCHEME = "axel-writer";
@@ -686,7 +687,18 @@ function registerIpcHandlers(): void {
   ipcMain.handle("skill:read", () => readNewestLocalSkillFile());
   ipcMain.handle("skill:update-config", (_evt, patch: unknown) => {
     if (!patch || typeof patch !== "object") return getLocalSkillSyncStatus();
-    saveSkillSyncConfig(patch as Record<string, unknown>);
+    const raw = patch as Record<string, unknown>;
+    const cleanPatch: Partial<LocalSkillSyncConfig> = {};
+    if (typeof raw.autoSyncLocal === "boolean") {
+      cleanPatch.autoSyncLocal = raw.autoSyncLocal;
+    }
+    if (typeof raw.mirrorAgentsDir === "boolean") {
+      cleanPatch.mirrorAgentsDir = raw.mirrorAgentsDir;
+    }
+    if (raw.customSkillDir === null || typeof raw.customSkillDir === "string") {
+      cleanPatch.customSkillDir = raw.customSkillDir;
+    }
+    saveSkillSyncConfig(cleanPatch);
     return getLocalSkillSyncStatus();
   });
   ipcMain.handle("skill:pick-folder", () => pickCustomSkillFolder(mainWindow));

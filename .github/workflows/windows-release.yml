@@ -31,10 +31,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install web studio dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
 
       - name: Type-check web studio
         run: npm run lint
@@ -47,7 +46,7 @@ jobs:
 
       - name: Install Electron desktop dependencies
         working-directory: electron
-        run: npm install
+        run: npm install --no-audit --no-fund
 
       - name: Type-check Electron main & preload
         working-directory: electron
@@ -58,14 +57,14 @@ jobs:
         shell: pwsh
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          TARGET_MODE: ${{ inputs.package_target || 'all' }}
           MS_STORE_IDENTITY_NAME: ${{ secrets.MS_STORE_IDENTITY_NAME }}
           MS_STORE_PUBLISHER: ${{ secrets.MS_STORE_PUBLISHER }}
           MS_STORE_PUBLISHER_DISPLAY_NAME: ${{ secrets.MS_STORE_PUBLISHER_DISPLAY_NAME }}
         run: |
-          $target = "${{ inputs.package_target || 'all' }}"
-          if ($target -eq "installer") {
+          if ($env:TARGET_MODE -eq "installer") {
             npm run dist:installer
-          } elseif ($target -eq "store") {
+          } elseif ($env:TARGET_MODE -eq "store") {
             npm run dist:store
           } else {
             npm run dist:win

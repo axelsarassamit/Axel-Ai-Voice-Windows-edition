@@ -2,7 +2,7 @@ appId: com.axel.aiwriter.windows
 productName: Axel AI Writer
 copyright: Copyright © 2026 Axel AI Writer
 directories:
-  buildResources: build
+  buildResources: resources
   output: release
 protocols:
   - name: Axel AI Writer
@@ -30,7 +30,7 @@ files:
     filter:
       - pwa-512x512.png
 win:
-  icon: build/icon.ico
+  icon: resources/icon.ico
   target:
     - target: nsis
       arch:
@@ -50,10 +50,10 @@ nsis:
   shortcutName: Axel AI Writer
   runAfterFinish: true
   deleteAppDataOnUninstall: false
-  license: ../EULA.md
-  include: build/installer.nsh
-  installerIcon: build/icon.ico
-  uninstallerIcon: build/icon.ico
+  license: resources/license.txt
+  include: resources/installer.nsh
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
   artifactName: Axel-AI-Writer-Setup-${version}.exe
 appx:
   applicationId: AxelAIWriter

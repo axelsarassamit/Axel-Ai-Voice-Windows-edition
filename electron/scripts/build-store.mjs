@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,8 +13,19 @@ const publisherDisplayName = (
 ).trim();
 const targetMode = process.argv[2] || "store"; // "store" | "installer" | "all"
 
-const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-const args = ["electron-builder", "--win"];
+const cliPath = path.join(
+  electronDir,
+  "node_modules",
+  "electron-builder",
+  "cli.js"
+);
+if (!fs.existsSync(cliPath)) {
+  throw new Error(
+    `electron-builder CLI not found at ${cliPath}. Run "npm run desktop:install" first.`
+  );
+}
+
+const args = [cliPath, "--win"];
 
 if (targetMode === "store") {
   args.push("appx");
@@ -39,7 +51,7 @@ console.log(
   }`
 );
 
-execFileSync(npxCmd, args, {
+execFileSync(process.execPath, args, {
   cwd: electronDir,
   stdio: "inherit",
   env: process.env,

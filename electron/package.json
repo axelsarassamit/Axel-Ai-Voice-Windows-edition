@@ -16,6 +16,7 @@
     "@google/genai": "^3.9.0"
   },
   "devDependencies": {
+    "@types/node": "^22.15.0",
     "electron": "^35.1.5",
     "electron-builder": "^26.0.12",
     "esbuild": "^0.25.2",
